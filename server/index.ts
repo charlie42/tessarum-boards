@@ -1,0 +1,394 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { toNodeHandler } from 'better-auth/node';
+import compression from 'compression';
+import cookieParser from 'cookie-parser';
+import express, { type Express } from 'express';
+import rateLimit from 'express-rate-limit';
+import { createAuth } from './auth.js';
+import { ClipVisualSearch } from './clipSearch.js';
+import { BoardsRepo, openDatabase } from './db.js';
+import { HttpError } from './httpError.js';
+import { createJournal } from './journal.js';
+import { injectMeta, type PageMeta } from './og.js';
+import { PaintingPool } from './pool.js';
+import { createApiRouter } from './routes.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+export const API_BASE = '/boards/api';
+const DEV_FALLBACK_SECRET = 'dev-local-secret-change-in-production-32b';
+
+export interface ServerOptions {
+  imagesDir?: string;
+  dataDir?: string;
+  logDir?: string;
+  dbPath?: string;
+  siteOrigin?: string;
+  authSecret?: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  trustProxy?: string;
+  disableJournal?: boolean;
+  disableRateLimit?: boolean;
+}
+
+function parseTrustProxy(value: string): boolean | number | string {
+  const v = value.trim();
+  if (!v || /^(false|no|off)$/i.test(v)) return false;
+  if (/^\d+$/.test(v)) return Number(v);
+  if (/^(true|yes|on)$/i.test(v)) return 1;
+  return v;
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+const IMAGE_EXT = /\.(jpe?g|png|webp|avif)$/i;
+const SWIPE_DATA_FILES = new Set(['index.json', 'embeds.bin', 'lives.json', 'near.bin']);
+const AN_HOUR = 3600;
+
+export async function createApp(options: ServerOptions = {}): Promise<{
+  app: Express;
+  repo: BoardsRepo;
+  pool: PaintingPool;
+  close: () => void;
+}> {
+  const isProduction = process.env.NODE_ENV === 'production';
+  const imagesDir = path.resolve(ROOT, options.imagesDir ?? process.env.IMAGES_DIR ?? './images');
+  const dataDir = path.resolve(ROOT, options.dataDir ?? process.env.DATA_DIR ?? './data');
+  const logDir = path.resolve(ROOT, options.logDir ?? process.env.LOG_DIR ?? './log');
+  const dbPath = options.dbPath ?? path.join(dataDir, 'boards.sqlite');
+  const siteOrigin = (options.siteOrigin ?? process.env.SITE_ORIGIN ?? 'http://127.0.0.1:3100').replace(/\/$/, '');
+
+  const configuredSecret = (options.authSecret ?? process.env.BETTER_AUTH_SECRET ?? '').trim();
+  if (isProduction) {
+    if (!configuredSecret || configuredSecret.length < 32 || configuredSecret.startsWith('change-me-')) {
+      throw new Error('BETTER_AUTH_SECRET must be set to a random string of at least 32 characters in production.');
+    }
+  }
+  const authSecret = configuredSecret || DEV_FALLBACK_SECRET;
+
+  const swipeDir = path.join(imagesDir, 'swipe');
+  const wallDir = path.join(imagesDir, 'swipe-wall');
+
+  const pool = new PaintingPool(swipeDir);
+  const clipSearch = new ClipVisualSearch({
+    embedsPath: path.resolve(ROOT, process.env.CLIP_EMBEDS_PATH ?? path.join(dataDir, 'embeds512.bin')),
+    modelPath: path.resolve(ROOT, process.env.CLIP_MODEL_PATH ?? path.join(dataDir, 'models', 'clip-text.onnx')),
+    cacheDir: path.resolve(ROOT, process.env.HF_CACHE_DIR ?? path.join(dataDir, 'hf-cache')),
+    getExpectedRows: () => pool.count()
+  });
+  const db = openDatabase(dbPath);
+  const repo = new BoardsRepo(db, file => pool.has(file));
+  const auth = createAuth({
+    db,
+    baseURL: siteOrigin,
+    basePath: `${API_BASE}/auth`,
+    secret: authSecret,
+    isProduction,
+    googleClientId: options.googleClientId ?? process.env.GOOGLE_CLIENT_ID,
+    googleClientSecret: options.googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET
+  });
+  await auth.migrate();
+
+  const app = express();
+  app.set('trust proxy', parseTrustProxy(options.trustProxy ?? process.env.TRUST_PROXY ?? ''));
+
+  if (!options.disableJournal) {
+    app.use(createJournal(logDir));
+  }
+
+  app.use(compression() as unknown as express.RequestHandler);
+  app.use(cookieParser());
+
+  // Better Auth MUST be mounted before express.json() so it can read raw bodies cleanly.
+  const authLimiter = options.disableRateLimit
+    ? (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
+    : rateLimit({
+        windowMs: 15 * 60_000,
+        limit: 40,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        message: { error: 'Too many authentication attempts. Please try again later.' }
+      });
+
+  const authHandler = toNodeHandler(auth.auth);
+  app.all(`${API_BASE}/auth/*`, authLimiter, (req, res, next) => {
+    Promise.resolve(authHandler(req, res)).catch(next);
+  });
+
+  app.use(express.json({ limit: '64kb' }));
+
+  app.use(
+    API_BASE,
+    createApiRouter({
+      repo,
+      pool,
+      auth,
+      clipSearch,
+      swipeDir,
+      wallDir,
+      disableRateLimit: options.disableRateLimit
+    })
+  );
+
+  // Serve museum painting thumbnails and data files.
+  app.get('/swipe/data/:file', (req, res, next) => {
+    if (!SWIPE_DATA_FILES.has(req.params.file)) return res.status(404).end();
+    const target = path.join(swipeDir, req.params.file);
+    if (!fs.existsSync(target)) return res.status(404).end();
+    res.setHeader('Cache-Control', `public, max-age=${AN_HOUR}`);
+    res.setHeader('X-Robots-Tag', 'noindex');
+    res.sendFile(target, err => {
+      if (!err) return;
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        res.removeHeader('Cache-Control');
+        if (!res.headersSent) res.status(404).end();
+        return;
+      }
+      next(err);
+    });
+  });
+
+  const serveImages = (dir: string) => [
+    (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (!IMAGE_EXT.test(req.path)) return res.status(404).end();
+      next();
+    },
+    express.static(dir, {
+      fallthrough: true,
+      maxAge: AN_HOUR * 1000,
+      setHeaders: res => {
+        res.setHeader('X-Robots-Tag', 'noindex');
+      }
+    }),
+    (_req: express.Request, res: express.Response) => res.status(404).end()
+  ];
+  app.use('/images/swipe', ...serveImages(swipeDir));
+  app.use('/images/swipe-wall', ...serveImages(wallDir));
+
+  // Built SPA assets (in production; in dev Vite serves frontend on :5173).
+  const distDir = path.join(ROOT, 'dist');
+  const distHtmlPath = path.join(distDir, 'index.html');
+  const devHtmlPath = path.join(ROOT, 'index.html');
+
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir, { index: false }));
+  }
+
+  function readTemplate(): string {
+    if (fs.existsSync(distHtmlPath)) return fs.readFileSync(distHtmlPath, 'utf8');
+    return fs.readFileSync(devHtmlPath, 'utf8');
+  }
+
+  function renderAboutHtml(count: number): string {
+    const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    return `<main class="main main--narrow prose">
+<h1>About Tessarum Boards</h1>
+<p>Tessarum Boards is a free Pinterest-style visual discovery and mood-board tool for ${countLabel} public-domain museum paintings. No ads and no AI-generated images, only real paintings from open museum collections. If you usually search museum websites one by one to find public-domain art, you can browse several collections on one wall, search by mood or artist, and save what you find to boards.</p>
+<h2>Who is it for?</h2>
+<p>It is built for finding a visual direction even when you do not know the artist or exact painting you are looking for. That includes designers (mood boards, book covers, album art, posters, packaging, editorial layouts), writers and content creators (YouTube thumbnails, video essays, Substack and blog headers, playlist covers), and artists looking for composition, lighting, or color references. You can also use a board to pick paintings to print and frame, plan a gallery wall, or display on a Frame TV.</p>
+<h2>How visual discovery works</h2>
+<p>Every painting is represented by a compact visual embedding from CLIP, comparing light, color, composition, and subject rather than titles or tags. You can search visually by mood or scene, or search by artist and title. As you save works on <a href="/boards">Explore</a> or rate paintings in the <a href="/boards/swipe">Taste test</a>, recommendations adapt locally in your browser.</p>
+<p>Opening any painting shows visually similar works beneath it, along with museum notes and a direct link to the source archive where you can check the licence and download the full-resolution image. Under each board, &ldquo;More ideas for this board&rdquo; suggests paintings matched to the works already inside it.</p>
+<h2>Collections included</h2>
+<p>Paintings are drawn from open public-domain releases by the Rijksmuseum, the National Gallery of Art in Washington, the Cleveland Museum of Art, SMK (the National Gallery of Denmark), the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons, alongside works from the <a href="https://tessarum.com/">Tessarum museum phone wallpaper collection</a>.</p>
+<h2>Accounts &amp; privacy</h2>
+<p>You can browse, swipe, and save boards immediately without creating an account. Each board has a read-only share link you can send to anyone. Sign in with Google or an email and password whenever you want your boards synced across devices or to claim a public curator profile. We run no third-party analytics or ad trackers.</p>
+</main>`;
+  }
+
+  function appJsonLd(): Record<string, unknown> {
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: 'Tessarum Boards',
+      url: `${siteOrigin}/boards`,
+      applicationCategory: 'DesignApplication',
+      operatingSystem: 'Any',
+      isAccessibleForFree: true,
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      description:
+        'A free Pinterest-style visual discovery and mood-board tool for over 11,000 public-domain museum paintings with no ads and no AI-generated images. Useful for designers (mood boards, book covers, album art, posters, packaging, editorial layouts), writers and content creators (YouTube thumbnails, video essays, Substack and blog headers, playlist covers), artists seeking composition, lighting, or color references, and planning prints, gallery walls, or Frame TV displays.',
+      audience: {
+        '@type': 'Audience',
+        audienceType: 'Designers, writers, content creators, artists, and art lovers'
+      }
+    };
+  }
+
+  function metaForRequest(req: express.Request): PageMeta {
+    const baseDesc =
+      'A free Pinterest-style visual discovery and mood-board tool for over 11,000 public-domain museum paintings for designers, creators, and art lovers. No ads, no AI-generated images.';
+    const fullUrl = `${siteOrigin}${req.originalUrl}`;
+
+    const boardMatch = /^\/b\/([A-Za-z0-9_-]+)$/.exec(req.path);
+    if (boardMatch) {
+      const board = repo.getSharedBoard(boardMatch[1]);
+      if (board) {
+        const count = `${board.files.length} ${board.files.length === 1 ? 'painting' : 'paintings'}`;
+        return {
+          title: `${board.name}, Tessarum Boards`,
+          description: `${count} curated from open museum collections on Tessarum Boards.`,
+          url: fullUrl,
+          image: `${siteOrigin}${API_BASE}/og/board/${encodeURIComponent(board.shareCode)}.jpg`
+        };
+      }
+    }
+
+    const curatedMatch = /^\/boards\/curated\/([a-z0-9-]+)$/.exec(req.path);
+    if (curatedMatch) {
+      const board = pool.getCurated(curatedMatch[1]);
+      if (board) {
+        return {
+          title: `${board.name}, Tessarum Boards`,
+          description: board.subtitle,
+          url: fullUrl,
+          image: `${siteOrigin}${API_BASE}/og/curated/${encodeURIComponent(board.slug)}.jpg`
+        };
+      }
+    }
+
+    const paintingMatch = /^\/p\/([^/]+)$/.exec(req.path);
+    if (paintingMatch) {
+      const file = safeDecode(paintingMatch[1]);
+      const p = pool.get(file);
+      if (p) {
+        return {
+          title: `${p.title}${p.artist ? `, ${p.artist}` : ''} · Tessarum Boards`,
+          description: [p.artist, p.date, p.museum].filter(Boolean).join(' · ') || baseDesc,
+          url: fullUrl,
+          image: `${siteOrigin}${API_BASE}/og/painting/${encodeURIComponent(p.file)}`
+        };
+      }
+    }
+
+    const tasteMatch = /^\/t\/([A-Za-z0-9_-]+)$/.exec(req.path);
+    if (tasteMatch) {
+      const card = repo.getTasteCard(tasteMatch[1]);
+      if (card) {
+        const who = card.ownerHandle ? `@${card.ownerHandle}'s taste in painting` : 'Taste in painting';
+        return {
+          title: `${who}, Tessarum`,
+          description: card.artists.length
+            ? `${card.artists.join(' · ')}. Take the painting taste test on Tessarum.`
+            : 'Public-domain museum paintings taste profile on Tessarum.',
+          url: fullUrl,
+          image: `${siteOrigin}${API_BASE}/og/taste/${encodeURIComponent(card.code)}.jpg`
+        };
+      }
+    }
+
+    const profileMatch = /^\/u\/([a-z0-9_-]+)$/i.exec(req.path);
+    if (profileMatch) {
+      const profile = repo.getPublicProfile(profileMatch[1]);
+      if (profile) {
+        const name = profile.displayName || `@${profile.handle}`;
+        return {
+          title: `${name}, Tessarum Boards`,
+          description: `${profile.boards.length} public museum painting boards by ${name}.`,
+          url: fullUrl,
+          image: profile.boards[0]
+            ? `${siteOrigin}${API_BASE}/og/board/${encodeURIComponent(profile.boards[0].shareCode)}.jpg`
+            : undefined
+        };
+      }
+    }
+
+    if (req.path === '/swipe' || req.path === '/boards/swipe') {
+      return {
+        title: 'Taste Test, Tessarum Boards',
+        description: 'Swipe 10 public-domain museum paintings you love to map your eye and tune your wall.',
+        url: fullUrl
+      };
+    }
+
+    if (req.path === '/boards/about') {
+      return {
+        title: 'About, Tessarum Boards',
+        description: baseDesc,
+        url: fullUrl,
+        jsonLd: appJsonLd(),
+        rootHtml: renderAboutHtml(pool.count())
+      };
+    }
+
+    return {
+      title: 'Tessarum Boards, public-domain museum paintings',
+      description: baseDesc,
+      url: fullUrl,
+      jsonLd: appJsonLd()
+    };
+  }
+
+  // Legacy query-param redirects (/boards?s=..., /boards?p=..., /boards?view=boards)
+  app.get('/boards', (req, res, next) => {
+    const s = typeof req.query.s === 'string' ? req.query.s : '';
+    const p = typeof req.query.p === 'string' ? req.query.p : '';
+    if (s) return res.redirect(302, `/b/${encodeURIComponent(s)}`);
+    if (p) return res.redirect(302, `/p/${encodeURIComponent(p)}`);
+    if (req.query.view === 'boards') return res.redirect(302, '/boards/saved');
+    next();
+  });
+
+  app.get('/', (_req, res) => res.redirect(302, '/boards'));
+
+  // SPA entry routes
+  app.get(['/boards', '/boards/*', '/swipe', '/b/:code', '/t/:code', '/p/:file', '/u/:handle'], (req, res) => {
+    const html = injectMeta(readTemplate(), metaForRequest(req));
+    res.setHeader('Cache-Control', 'no-cache');
+    if (
+      req.path.startsWith('/b/') ||
+      req.path.startsWith('/t/') ||
+      req.path.startsWith('/boards/board/') ||
+      req.path === '/boards/saved'
+    ) {
+      res.setHeader('X-Robots-Tag', 'noindex');
+    }
+    res.type('html').send(html);
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (res.headersSent) return;
+    if (err instanceof HttpError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    const status = (err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode;
+    if (status === 400 || status === 413) {
+      return res.status(status).json({ error: status === 413 ? 'Request too large.' : 'Invalid request body.' });
+    }
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT' || status === 404) {
+      res.removeHeader('Cache-Control');
+      return res.status(404).end();
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error.' });
+  });
+
+  return {
+    app,
+    repo,
+    pool,
+    close: () => db.close()
+  };
+}
+
+// Start server when executed directly.
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const host = process.env.HOST || '127.0.0.1';
+  const port = Number(process.env.PORT || 3100);
+  const { app } = await createApp();
+  app.listen(port, host, () => {
+    console.log(`Tessarum Boards listening on http://${host}:${port}/boards`);
+  });
+}

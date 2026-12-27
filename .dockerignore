@@ -1,0 +1,11 @@
+node_modules/
+.git/
+.env
+*.local
+*.log
+dist/
+dist-server/
+data/
+log/
+images/
+.DS_Store

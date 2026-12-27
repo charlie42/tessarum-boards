@@ -1,0 +1,479 @@
+import { ArrowRight, Search, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { MasonryWall, type WallEntry } from '../components/MasonryWall';
+import { PaintingCard } from '../components/PaintingCard';
+import { useApp } from '../context/AppContext';
+import { api } from '../lib/api';
+import { buildSwipeScorer } from '../lib/taste';
+import type { CuratedBoardSummary, PublicBoardSummary } from '../lib/types';
+
+const BATCH = 16;
+
+export function ExplorePage() {
+  const {
+    paintings,
+    byFile,
+    space,
+    search,
+    taste,
+    state,
+    fatigueRef,
+    exploreCacheRef,
+    buildSignals,
+    hidePainting
+  } = useApp();
+  const [params, setParams] = useSearchParams();
+  const query = params.get('q') ?? '';
+  const similarArtist = params.get('similar') ?? '';
+  const tab = params.get('tab') === 'boards' ? 'boards' : 'wall';
+
+  const [inputValue, setInputValue] = useState(query);
+  const [feedEntries, setFeedEntries] = useState<WallEntry[]>(() => exploreCacheRef.current?.entries ?? []);
+  const [curated, setCurated] = useState<CuratedBoardSummary[]>([]);
+  const [featured, setFeatured] = useState<PublicBoardSummary[]>([]);
+  const [curatedLoaded, setCuratedLoaded] = useState(false);
+
+  const [visualRows, setVisualRows] = useState<number[]>([]);
+  const [visualLoading, setVisualLoading] = useState(false);
+  const [visualForQuery, setVisualForQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<'auto' | 'visual' | 'text'>('auto');
+
+  const takenRef = useRef<Set<number>>(new Set(exploreCacheRef.current?.taken ?? []));
+  const screenRef = useRef<number[]>(exploreCacheRef.current?.screen ? [...exploreCacheRef.current.screen] : []);
+  const feedRef = useRef<WallEntry[]>(feedEntries);
+  feedRef.current = feedEntries;
+  const restoredScrollRef = useRef(false);
+
+  useEffect(() => {
+    setInputValue(query);
+    setSearchMode('auto');
+  }, [query]);
+
+  // Restore scroll position when returning to a cached Explore wall.
+  useEffect(() => {
+    if (restoredScrollRef.current) return;
+    if (tab === 'wall' && !query && !similarArtist && exploreCacheRef.current?.scrollY) {
+      restoredScrollRef.current = true;
+      const y = exploreCacheRef.current.scrollY;
+      requestAnimationFrame(() => window.scrollTo({ top: y }));
+    }
+  }, [tab, query, similarArtist, exploreCacheRef]);
+
+  // Persist wall entries & scroll position in memory so Back from a painting returns cleanly.
+  useEffect(() => {
+    const saveCache = () => {
+      if (feedRef.current.length > 0) {
+        exploreCacheRef.current = {
+          entries: feedRef.current,
+          taken: [...takenRef.current],
+          screen: [...screenRef.current],
+          scrollY: window.scrollY
+        };
+      }
+    };
+    const onScroll = () => {
+      if (tab === 'wall' && !query && !similarArtist && exploreCacheRef.current) {
+        exploreCacheRef.current.scrollY = window.scrollY;
+      }
+    };
+    saveCache();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (tab === 'wall' && !query && !similarArtist) saveCache();
+    };
+  }, [feedEntries, tab, query, similarArtist, exploreCacheRef]);
+
+  // Fetch curated & featured boards once when switching to that tab.
+  useEffect(() => {
+    if (tab !== 'boards' || curatedLoaded) return;
+    let alive = true;
+    void api
+      .getCuratedList()
+      .then(data => {
+        if (!alive) return;
+        setCurated(data.curated);
+        setFeatured(data.featured);
+        setCuratedLoaded(true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tab, curatedLoaded]);
+
+  const swipeScorer = useMemo(() => {
+    if (!space || !state || state.swipeYes.length < 3) return null;
+    const yesRows = state.swipeYes.map(f => byFile.get(f)?.row).filter((r): r is number => r !== undefined);
+    const noRows = state.swipeNo.map(f => byFile.get(f)?.row).filter((r): r is number => r !== undefined);
+    if (yesRows.length < 3) return null;
+    return buildSwipeScorer(space, paintings, yesRows, noRows);
+  }, [space, state?.swipeYes, state?.swipeNo, byFile, paintings]);
+
+  // Keep latest state/signals in refs so saving a painting does not recreate loadMoreFeed
+  // and re-trigger MasonryWall's IntersectionObserver unnecessarily.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const buildSignalsRef = useRef(buildSignals);
+  buildSignalsRef.current = buildSignals;
+  const swipeScorerRef = useRef(swipeScorer);
+  swipeScorerRef.current = swipeScorer;
+
+  const loadMoreFeed = useCallback(() => {
+    const curState = stateRef.current;
+    if (!taste || !curState) return;
+    const signals = buildSignalsRef.current();
+    const blocked = new Set<number>(takenRef.current);
+    for (const p of paintings) {
+      if (curState.saved[p.file] || curState.hidden[p.file]) blocked.add(p.row);
+    }
+    const picks = taste.feed(signals, blocked, screenRef.current, BATCH, fatigueRef.current, swipeScorerRef.current);
+    if (!picks.length) return;
+    const next: WallEntry[] = [];
+    for (const pick of picks) {
+      if (takenRef.current.has(pick.row)) continue;
+      takenRef.current.add(pick.row);
+      const painting = paintings[pick.row];
+      if (painting) next.push({ painting, seedRow: pick.seedRow });
+    }
+    if (next.length) {
+      setFeedEntries(prev => [...prev, ...next]);
+    }
+  }, [taste, paintings, fatigueRef]);
+
+  function refreshWall() {
+    takenRef.current.clear();
+    screenRef.current = [];
+    exploreCacheRef.current = null;
+    setFeedEntries([]);
+    window.scrollTo({ top: 0 });
+  }
+
+  useEffect(() => {
+    if (tab === 'wall' && !query && !similarArtist && feedEntries.length === 0 && taste && state) {
+      loadMoreFeed();
+    }
+  }, [tab, query, similarArtist, feedEntries.length, taste, state, loadMoreFeed]);
+
+  const textResult = useMemo(() => {
+    if (!search || !query.trim()) return null;
+    return search.search(query.trim(), 160);
+  }, [search, query]);
+
+  // Debounced CLIP visual search for moods, colors, and scenes ("dark floral", "stormy sea").
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed || trimmed.length < 2 || similarArtist) {
+      setVisualRows([]);
+      setVisualForQuery('');
+      setVisualLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setVisualLoading(true);
+    const timer = window.setTimeout(() => {
+      void api
+        .visualSearch(trimmed, 120, controller.signal)
+        .then(res => {
+          setVisualRows(res.rows);
+          setVisualForQuery(trimmed);
+          setVisualLoading(false);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setVisualLoading(false);
+        });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, similarArtist]);
+
+  const similarEntries = useMemo<WallEntry[]>(() => {
+    if (!similarArtist || !search || !taste || !state) return [];
+    const artistRows = search.rowsByArtist(similarArtist);
+    if (!artistRows.length) return [];
+    const hidden = new Set<number>();
+    for (const p of paintings) if (state.hidden[p.file]) hidden.add(p.row);
+    const rows = taste.similarToGroup(artistRows, hidden, 90);
+    return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
+  }, [similarArtist, search, taste, state, paintings]);
+
+  // Decide whether visual CLIP results or exact artist/title results lead for this query.
+  const activeSearchKind: 'visual' | 'text' = useMemo(() => {
+    if (searchMode !== 'auto') return searchMode;
+    if (textResult?.isArtistQuery) return 'text';
+    if (visualRows.length > 0 && visualForQuery === query.trim()) return 'visual';
+    return 'text';
+  }, [searchMode, textResult?.isArtistQuery, visualRows.length, visualForQuery, query]);
+
+  const searchEntries = useMemo<WallEntry[]>(() => {
+    const rows =
+      activeSearchKind === 'visual' && visualForQuery === query.trim()
+        ? visualRows
+        : (textResult?.rows ?? []);
+    return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
+  }, [activeSearchKind, visualForQuery, query, visualRows, textResult, paintings]);
+
+  function setSearchQuery(next: string) {
+    setInputValue(next);
+    const p = new URLSearchParams(params);
+    p.delete('similar');
+    if (next.trim()) {
+      p.set('q', next);
+      p.delete('tab');
+    } else {
+      p.delete('q');
+    }
+    setParams(p, { replace: true });
+  }
+
+  function openSimilarToArtist(artistName: string) {
+    const p = new URLSearchParams();
+    p.set('similar', artistName);
+    setParams(p);
+  }
+
+  function clearSearch() {
+    setInputValue('');
+    setParams({}, { replace: true });
+  }
+
+  const swipeLikes = state?.swipeYes.length ?? 0;
+  const savedCount = Object.keys(state?.saved ?? {}).length;
+  const isSearching = Boolean(query.trim() || similarArtist);
+  const hasVisualReady = visualRows.length > 0 && visualForQuery === query.trim();
+  const textCount = textResult?.rows.length ?? 0;
+
+  return (
+    <main className="main">
+      <div className="explore-top">
+        <div className="search-box">
+          <Search className="search-box__icon" size={18} />
+          <input
+            className="search-box__input"
+            type="search"
+            placeholder="Search by mood, subject, or artist (e.g. dark floral, stormy sea, Hammershoi)..."
+            aria-label="Search paintings and artists"
+            value={inputValue}
+            onChange={e => setSearchQuery(e.target.value)}
+          />
+          {(inputValue || similarArtist) && (
+            <button className="search-box__clear" type="button" aria-label="Clear search" onClick={clearSearch}>
+              <X size={17} />
+            </button>
+          )}
+        </div>
+
+        {!isSearching ? (
+          <>
+            <div className="explore-strip">
+              <div className="strip-pills">
+                <button
+                  type="button"
+                  className={`pill${tab === 'wall' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    if (tab === 'wall') refreshWall();
+                    else setParams({});
+                  }}
+                >
+                  For you
+                </button>
+                <button
+                  type="button"
+                  className={`pill${tab === 'boards' ? ' is-active' : ''}`}
+                  onClick={() => setParams({ tab: 'boards' })}
+                >
+                  Curated boards
+                </button>
+              </div>
+
+              <Link className="text-link" to="/boards/swipe">
+                {swipeLikes >= 10 ? 'Refine in Taste test' : 'Take 1-min taste test'} <ArrowRight size={14} />
+              </Link>
+            </div>
+
+            {tab === 'wall' && (
+              <p className="muted" style={{ margin: '12px 0 0', fontSize: 13.5 }}>
+                {swipeLikes >= 10 && savedCount > 0
+                  ? `Wall tuned from your Taste test (${swipeLikes} likes) and ${savedCount} saved ${savedCount === 1 ? 'painting' : 'paintings'}.`
+                  : swipeLikes >= 10
+                    ? `Wall tuned from your Taste test (${swipeLikes} likes). Saving paintings here shapes it further.`
+                    : savedCount > 0
+                      ? `Wall tuned from your ${savedCount} saved ${savedCount === 1 ? 'painting' : 'paintings'}. Take the Taste test for faster calibration.`
+                      : 'Showing a mix from the collection. Save paintings you like, or take the Taste test to tune this wall.'}
+              </p>
+            )}
+          </>
+        ) : (
+          textResult &&
+          textResult.artists.length > 0 && (
+            <div className="search-artists">
+              {textResult.artists.slice(0, 5).map(artist => (
+                <button
+                  key={artist.name}
+                  type="button"
+                  className="pill"
+                  onClick={() => setSearchQuery(artist.name)}
+                >
+                  {artist.name} ({artist.count})
+                </button>
+              ))}
+              <button
+                type="button"
+                className="pill"
+                onClick={() => openSimilarToArtist(textResult.artists[0].name)}
+              >
+                <Sparkles size={13} />
+                More visually like {textResult.artists[0].name}
+              </button>
+            </div>
+          )
+        )}
+      </div>
+
+      {similarArtist ? (
+        <>
+          <div className="search-summary">
+            <span>
+              Paintings visually similar to <strong>{similarArtist}</strong> ({similarEntries.length})
+            </span>
+            <div style={{ display: 'flex', gap: 16 }}>
+              <button className="text-link" type="button" onClick={() => setSearchQuery(similarArtist)}>
+                Show works by {similarArtist}
+              </button>
+              <button className="text-link" type="button" onClick={clearSearch}>
+                Back to Explore
+              </button>
+            </div>
+          </div>
+          <MasonryWall
+            entries={similarEntries}
+            renderCard={entry => <PaintingCard painting={entry.painting} />}
+          />
+        </>
+      ) : query.trim() ? (
+        <>
+          <div className="search-summary">
+            <span>
+              {visualLoading && searchEntries.length === 0
+                ? `Searching visually for “${query.trim()}”...`
+                : searchEntries.length === 0
+                  ? `No paintings found for “${query.trim()}”.`
+                  : activeSearchKind === 'visual'
+                    ? `Visual matches for “${query.trim()}”`
+                    : `${searchEntries.length}${searchEntries.length >= 160 ? '+' : ''} artist & title matches for “${query.trim()}”`}
+            </span>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              {hasVisualReady && textCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className={`pill${activeSearchKind === 'visual' ? ' is-active' : ''}`}
+                    onClick={() => setSearchMode('visual')}
+                  >
+                    Visual match
+                  </button>
+                  <button
+                    type="button"
+                    className={`pill${activeSearchKind === 'text' ? ' is-active' : ''}`}
+                    onClick={() => setSearchMode('text')}
+                  >
+                    Title &amp; artist ({textCount})
+                  </button>
+                </>
+              )}
+              <button className="text-link" type="button" onClick={clearSearch}>
+                Clear search
+              </button>
+            </div>
+          </div>
+          {searchEntries.length > 0 && (
+            <MasonryWall
+              entries={searchEntries}
+              renderCard={entry => <PaintingCard painting={entry.painting} />}
+            />
+          )}
+        </>
+      ) : tab === 'boards' ? (
+        <section>
+          <p className="section-heading" style={{ marginTop: 0, borderTop: 0, paddingTop: 0 }}>
+            Curated starter boards
+          </p>
+          <div className="board-grid">
+            {curated.map(board => (
+              <Link key={board.slug} className="board-card" to={`/boards/curated/${board.slug}`}>
+                <span className="board-card__collage">
+                  {[0, 1, 2].map(idx => (
+                    <span className="board-card__cell" key={idx}>
+                      {board.covers[idx] && (
+                        <img src={`/images/swipe-wall/${board.covers[idx]}`} alt="" loading="lazy" />
+                      )}
+                    </span>
+                  ))}
+                </span>
+                <span className="board-card__title">{board.name}</span>
+                <span className="board-card__sub">
+                  {board.count} paintings · {board.subtitle}
+                </span>
+              </Link>
+            ))}
+          </div>
+
+          {featured.length > 0 && (
+            <>
+              <h2 className="section-heading">Featured boards</h2>
+              <div className="board-grid">
+                {featured.map(board => (
+                  <Link key={board.shareCode} className="board-card" to={`/b/${board.shareCode}`}>
+                    <span className="board-card__collage">
+                      {[0, 1, 2].map(idx => (
+                        <span className="board-card__cell" key={idx}>
+                          {board.covers[idx] && (
+                            <img src={`/images/swipe-wall/${board.covers[idx]}`} alt="" loading="lazy" />
+                          )}
+                        </span>
+                      ))}
+                    </span>
+                    <span className="board-card__title">{board.name}</span>
+                    <span className="board-card__sub">
+                      {board.count} paintings{board.ownerHandle ? ` · by @${board.ownerHandle}` : ''}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      ) : (
+        <MasonryWall
+          entries={feedEntries}
+          hasMore={true}
+          onLoadMore={loadMoreFeed}
+          renderCard={entry => (
+            <PaintingCard
+              painting={entry.painting}
+              corner="less"
+              onCorner={() => {
+                setFeedEntries(prev => prev.filter(e => e.painting.file !== entry.painting.file));
+                void hidePainting(entry.painting.file, () => {
+                  setFeedEntries(prev => [entry, ...prev]);
+                });
+              }}
+              onIgnored={
+                entry.seedRow != null
+                  ? () => {
+                      const prev = fatigueRef.current.get(entry.seedRow!) ?? 0;
+                      fatigueRef.current.set(entry.seedRow!, prev + 1);
+                    }
+                  : undefined
+              }
+            />
+          )}
+        />
+      )}
+    </main>
+  );
+}

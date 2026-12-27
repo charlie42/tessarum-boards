@@ -1,0 +1,473 @@
+import { Bookmark, Check, RotateCcw, ZoomIn } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MasonryWall, type WallEntry } from '../components/MasonryWall';
+import { PaintingCard } from '../components/PaintingCard';
+import { TasteCardView } from '../components/TasteCardView';
+import { useApp } from '../context/AppContext';
+import { buildSwipeScorer, SWIPE_TARGET_YES } from '../lib/taste';
+import { buildTasteProfile } from '../lib/tasteCard';
+import { formatByline, formatWhen, museumHref, shortSource } from '../lib/types';
+
+const THROW_PX = 86;
+const ROUND_SIZE = SWIPE_TARGET_YES; // 10 likes per round
+
+export function SwipePage() {
+  const {
+    paintings,
+    byFile,
+    lives,
+    space,
+    state,
+    modalOpen,
+    recordSwipe,
+    undoSwipe,
+    resetSwipes,
+    savePainting,
+    openLightbox
+  } = useApp();
+
+  const initialLikes = state?.swipeYes.length ?? 0;
+  const [mode, setMode] = useState<'play' | 'results'>(() => (initialLikes >= ROUND_SIZE ? 'results' : 'play'));
+  const [roundStartLikes, setRoundStartLikes] = useState<number>(() =>
+    Math.floor(initialLikes / ROUND_SIZE) * ROUND_SIZE
+  );
+  const [currentRow, setCurrentRow] = useState<number>(-1);
+  const [nextRow, setNextRow] = useState<number>(-1);
+  const [history, setHistory] = useState<{ file: string; row: number; liked: boolean }[]>([]);
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [flyDir, setFlyDir] = useState<-1 | 0 | 1>(0);
+  const [shownCount, setShownCount] = useState(36);
+  const startXRef = useRef<number | null>(null);
+  const startYRef = useRef<number | null>(null);
+  const dragAxisRef = useRef<'x' | 'y' | null>(null);
+  const didDragRef = useRef(false);
+  const flyTimerRef = useRef<number | null>(null);
+
+  const yesRows = useMemo(
+    () => (state?.swipeYes ?? []).map(f => byFile.get(f)?.row).filter((r): r is number => r !== undefined),
+    [state?.swipeYes, byFile]
+  );
+  const noRows = useMemo(
+    () => (state?.swipeNo ?? []).map(f => byFile.get(f)?.row).filter((r): r is number => r !== undefined),
+    [state?.swipeNo, byFile]
+  );
+
+  const scorer = useMemo(() => {
+    if (!space || !paintings.length) return null;
+    return buildSwipeScorer(space, paintings, yesRows, noRows);
+  }, [space, paintings, yesRows, noRows]);
+
+  const excludeSet = useMemo(() => {
+    const set = new Set<number>([...yesRows, ...noRows]);
+    if (state) {
+      for (const f of Object.keys(state.saved)) {
+        const r = byFile.get(f)?.row;
+        if (r !== undefined) set.add(r);
+      }
+      for (const f of Object.keys(state.hidden)) {
+        const r = byFile.get(f)?.row;
+        if (r !== undefined) set.add(r);
+      }
+    }
+    return set;
+  }, [yesRows, noRows, state, byFile]);
+
+  const clearFlyTimer = useCallback(() => {
+    if (flyTimerRef.current !== null) {
+      window.clearTimeout(flyTimerRef.current);
+      flyTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearFlyTimer(), [clearFlyTimer]);
+
+  // Recover cleanly if user signs out or resets swipes while viewing results.
+  useEffect(() => {
+    if (mode === 'results' && yesRows.length === 0) {
+      setRoundStartLikes(0);
+      setCurrentRow(-1);
+      setNextRow(-1);
+      setHistory([]);
+      setMode('play');
+    }
+  }, [mode, yesRows.length]);
+
+  useEffect(() => {
+    if (mode !== 'play' || !scorer) return;
+    if (currentRow < 0) {
+      const picked = scorer.nextCard(excludeSet);
+      setCurrentRow(picked);
+      if (picked >= 0) {
+        const nextEx = new Set(excludeSet);
+        nextEx.add(picked);
+        setNextRow(scorer.nextCard(nextEx));
+      }
+    } else if (nextRow < 0 || nextRow === currentRow || excludeSet.has(nextRow)) {
+      const nextEx = new Set(excludeSet);
+      nextEx.add(currentRow);
+      setNextRow(scorer.nextCard(nextEx));
+    }
+  }, [mode, scorer, currentRow, nextRow, excludeSet]);
+
+  // Preload the upcoming card so switching cards does not flash the previous painting.
+  useEffect(() => {
+    if (nextRow < 0) return;
+    const p = paintings[nextRow];
+    if (!p) return;
+    const img = new Image();
+    img.src = `/images/swipe/${p.file}`;
+  }, [nextRow, paintings]);
+
+  const currentPainting = currentRow >= 0 ? paintings[currentRow] : null;
+  const roundGoal = roundStartLikes + ROUND_SIZE;
+  const roundNumber = Math.floor(roundStartLikes / ROUND_SIZE) + 1;
+  const inRoundLikes = Math.max(0, yesRows.length - roundStartLikes);
+  const hasCompletedAnyRound = yesRows.length >= ROUND_SIZE;
+
+  const decide = useCallback(
+    (liked: boolean) => {
+      if (!currentPainting || !scorer || flyDir !== 0) return;
+      const file = currentPainting.file;
+      const row = currentPainting.row;
+      const nextYesCount = yesRows.length + (liked ? 1 : 0);
+      const queuedNext = nextRow;
+
+      clearFlyTimer();
+      setFlyDir(liked ? 1 : -1);
+      setHistory(prev => [...prev, { file, row, liked }]);
+      void recordSwipe(file, liked);
+
+      flyTimerRef.current = window.setTimeout(() => {
+        flyTimerRef.current = null;
+        setFlyDir(0);
+        setDragX(0);
+        const nextExclude = new Set(excludeSet);
+        nextExclude.add(row);
+        // Auto-finish at the end of EVERY round (Round 1, Round 2, Round 3, ...).
+        if (liked && nextYesCount >= roundGoal) {
+          setCurrentRow(-1);
+          setNextRow(-1);
+          setMode('results');
+          window.scrollTo({ top: 0 });
+        } else {
+          const chosen = queuedNext >= 0 && !nextExclude.has(queuedNext) ? queuedNext : scorer.nextCard(nextExclude);
+          setCurrentRow(chosen);
+          if (chosen >= 0) {
+            nextExclude.add(chosen);
+            setNextRow(scorer.nextCard(nextExclude));
+          } else {
+            setNextRow(-1);
+          }
+        }
+      }, 190);
+    },
+    [currentPainting, scorer, flyDir, yesRows.length, roundGoal, recordSwipe, excludeSet, nextRow, clearFlyTimer]
+  );
+
+  const undo = useCallback(() => {
+    const last = history[history.length - 1];
+    if (!last) return;
+    clearFlyTimer();
+    setFlyDir(0);
+    setDragX(0);
+    setHistory(prev => prev.slice(0, -1));
+    void undoSwipe(last.file);
+    setCurrentRow(last.row);
+    setMode('play');
+  }, [history, undoSwipe, clearFlyTimer]);
+
+  useEffect(() => {
+    if (mode !== 'play' || modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        decide(true);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        decide(false);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        undo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, modalOpen, decide, undo]);
+
+  const rankedRows = useMemo(() => {
+    if (mode !== 'results' || !scorer) return [];
+    return scorer.rankedMatches(excludeSet, 240);
+  }, [mode, scorer, excludeSet]);
+
+  const tasteProfile = useMemo(() => {
+    if (mode !== 'results' || !scorer || !space || !yesRows.length) return null;
+    return buildTasteProfile(paintings, space, scorer, yesRows, ROUND_SIZE);
+  }, [mode, scorer, space, paintings, yesRows]);
+
+  const matchEntries = useMemo<WallEntry[]>(
+    () => rankedRows.slice(0, shownCount).map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting)),
+    [rankedRows, shownCount, paintings]
+  );
+
+  async function handleStartOver() {
+    clearFlyTimer();
+    setFlyDir(0);
+    setDragX(0);
+    await resetSwipes();
+    setHistory([]);
+    setRoundStartLikes(0);
+    setCurrentRow(-1);
+    setNextRow(-1);
+    setShownCount(36);
+    setMode('play');
+  }
+
+  function startNextRound() {
+    clearFlyTimer();
+    setFlyDir(0);
+    setDragX(0);
+    setRoundStartLikes(yesRows.length);
+    setCurrentRow(-1);
+    setNextRow(-1);
+    setMode('play');
+    window.scrollTo({ top: 0 });
+  }
+
+  if (mode === 'results' && tasteProfile) {
+    const completedRounds = Math.max(1, Math.floor(yesRows.length / ROUND_SIZE));
+    return (
+      <main className="main">
+        <TasteCardView
+          profile={tasteProfile}
+          nextRoundNumber={completedRounds + 1}
+          roundSize={ROUND_SIZE}
+          onRateMore={startNextRound}
+          onStartOver={() => void handleStartOver()}
+        />
+
+        <h2 className="section-heading">Suggested for you</h2>
+        <MasonryWall
+          entries={matchEntries}
+          hasMore={shownCount < rankedRows.length}
+          onLoadMore={() => setShownCount(c => Math.min(rankedRows.length, c + 30))}
+          renderCard={entry => <PaintingCard painting={entry.painting} />}
+        />
+      </main>
+    );
+  }
+
+  const pct = Math.min(100, Math.round((inRoundLikes / ROUND_SIZE) * 100));
+  const at = currentPainting ? formatWhen(currentPainting.artist, currentPainting.date, lives) : '';
+  const byline = currentPainting ? formatByline(currentPainting.artist, at) : '';
+  const isSaved = Boolean(currentPainting && state?.saved[currentPainting.file]);
+
+  const roundLabel = roundNumber === 1 ? 'Round 1 · Warm up' : `Round ${roundNumber} · Refine`;
+  const roundHint =
+    roundNumber > 1
+      ? 'Suggestions are warmer now, so be pickier. Finishes automatically after 10 likes.'
+      : yesRows.length >= 3
+        ? 'Getting warmer. You can be pickier now. Click the image to zoom.'
+        : 'Start loose: like anything in the right direction. Click the image to zoom.';
+
+  const cardTransform =
+    flyDir !== 0
+      ? `translateX(${flyDir * 125}%) rotate(${flyDir * 12}deg)`
+      : dragX !== 0
+        ? `translateX(${dragX}px) rotate(${dragX / 22}deg)`
+        : undefined;
+
+  return (
+    <main className="main">
+      <div className="swipe-wrap">
+        <div className="swipe-progress">
+          <div className="swipe-progress__row">
+            <span>
+              <strong>{roundLabel}</strong> · {inRoundLikes} of {ROUND_SIZE} likes
+            </span>
+            <span style={{ display: 'flex', gap: 14 }}>
+              {hasCompletedAnyRound && (
+                <button className="text-link" type="button" onClick={() => setMode('results')}>
+                  Back to card
+                </button>
+              )}
+              {(yesRows.length > 0 || noRows.length > 0) && (
+                <button className="text-link" type="button" onClick={() => void handleStartOver()}>
+                  Start over
+                </button>
+              )}
+            </span>
+          </div>
+          <div className="swipe-progress__track">
+            <div className="swipe-progress__fill" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="swipe-hint" style={{ marginTop: 8 }}>
+            {roundHint}
+          </p>
+        </div>
+
+        {currentPainting ? (
+          <>
+            <div className="swipe-deck">
+              <figure
+                className={`swipe-card${dragging ? ' is-dragging' : ''}`}
+                style={{
+                  transform: cardTransform,
+                  opacity: flyDir !== 0 ? 0 : 1
+                }}
+                onPointerDown={e => {
+                  if ((e.target as HTMLElement).closest('a, button')) return;
+                  if (e.button !== 0) return;
+                  startXRef.current = e.clientX;
+                  startYRef.current = e.clientY;
+                  dragAxisRef.current = null;
+                  didDragRef.current = false;
+                }}
+                onPointerMove={e => {
+                  if (startXRef.current === null || startYRef.current === null) return;
+                  const dx = e.clientX - startXRef.current;
+                  const dy = e.clientY - startYRef.current;
+                  if (dragAxisRef.current === null) {
+                    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+                    if (Math.abs(dy) > Math.abs(dx)) {
+                      dragAxisRef.current = 'y';
+                      startXRef.current = null;
+                      startYRef.current = null;
+                      return;
+                    }
+                    dragAxisRef.current = 'x';
+                    didDragRef.current = true;
+                    setDragging(true);
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // Ignore capture errors on synthetic pointers
+                    }
+                  }
+                  if (dragAxisRef.current === 'x') {
+                    setDragX(dx);
+                  }
+                }}
+                onPointerUp={e => {
+                  if (startXRef.current === null) return;
+                  const dx = e.clientX - startXRef.current;
+                  startXRef.current = null;
+                  startYRef.current = null;
+                  dragAxisRef.current = null;
+                  setDragging(false);
+                  if (didDragRef.current && Math.abs(dx) > THROW_PX) {
+                    decide(dx > 0);
+                  } else {
+                    setDragX(0);
+                  }
+                }}
+                onPointerCancel={() => {
+                  startXRef.current = null;
+                  startYRef.current = null;
+                  dragAxisRef.current = null;
+                  setDragging(false);
+                  setDragX(0);
+                }}
+                onContextMenu={() => {
+                  startXRef.current = null;
+                  startYRef.current = null;
+                  dragAxisRef.current = null;
+                  setDragging(false);
+                  setDragX(0);
+                }}
+              >
+                <div
+                  className="swipe-card__img-wrap"
+                  onClick={() => {
+                    if (didDragRef.current) return;
+                    openLightbox({
+                      file: currentPainting.file,
+                      title: currentPainting.title,
+                      subtitle: byline
+                    });
+                  }}
+                >
+                  <img
+                    key={currentPainting.file}
+                    className="swipe-card__img"
+                    src={`/images/swipe/${currentPainting.file}`}
+                    alt={currentPainting.title}
+                    draggable={false}
+                  />
+                  {dragX > THROW_PX / 2 && <span className="swipe-card__stamp swipe-card__stamp--yes">Like</span>}
+                  {dragX < -THROW_PX / 2 && <span className="swipe-card__stamp swipe-card__stamp--no">Pass</span>}
+                  <span className="painting-view__zoom-hint">
+                    <ZoomIn size={12} /> Zoom
+                  </span>
+                </div>
+
+                <figcaption className="swipe-card__caption">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="swipe-card__title" title={currentPainting.title}>
+                      {currentPainting.title}
+                    </div>
+                    <div className="swipe-card__who">
+                      {byline}
+                      {byline ? ' · ' : ''}
+                      <a
+                        className="text-link"
+                        style={{ fontSize: 13.5 }}
+                        href={museumHref(currentPainting.page)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {shortSource(currentPainting.museum, currentPainting.page)} ↗
+                      </a>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    title="Save to My boards"
+                    onClick={() => void savePainting(currentPainting.file)}
+                  >
+                    {isSaved ? <Check size={12} /> : <Bookmark size={12} />}
+                    {isSaved ? 'Saved' : 'Save'}
+                  </button>
+                </figcaption>
+              </figure>
+            </div>
+
+            <div className="swipe-controls">
+              <button className="btn btn--ghost" type="button" onClick={() => decide(false)}>
+                ← Pass
+              </button>
+              <button
+                className="text-link"
+                type="button"
+                disabled={history.length === 0}
+                onClick={undo}
+                style={{ opacity: history.length === 0 ? 0.35 : 1 }}
+              >
+                <RotateCcw size={13} /> Undo
+              </button>
+              <button className="btn" type="button" onClick={() => decide(true)}>
+                Like →
+              </button>
+            </div>
+
+            <p className="swipe-hint">Keyboard: ← pass, → like, Backspace undo.</p>
+          </>
+        ) : (
+          <p className="empty-note">Loading next painting...</p>
+        )}
+      </div>
+    </main>
+  );
+}

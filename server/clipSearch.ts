@@ -1,0 +1,177 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { AutoTokenizer, env, type PreTrainedTokenizer } from '@huggingface/transformers';
+import * as ort from 'onnxruntime-node';
+
+const DIMS = 512;
+const MAX_CACHE = 400;
+const MAX_CONCURRENT = 2;
+const TOKENIZER_ID = 'laion/CLIP-ViT-B-16-laion2B-s34B-b88K';
+
+function halfToFloat(h: number): number {
+  const s = (h & 0x8000) >> 15;
+  const e = (h & 0x7c00) >> 10;
+  const f = h & 0x03ff;
+  if (e === 0) return (s ? -1 : 1) * 2 ** -14 * (f / 1024);
+  if (e === 31) return f ? NaN : s ? -Infinity : Infinity;
+  return (s ? -1 : 1) * 2 ** (e - 15) * (1 + f / 1024);
+}
+
+export interface ClipSearchOptions {
+  embedsPath: string;
+  modelPath: string;
+  cacheDir?: string;
+  getExpectedRows: () => number;
+}
+
+export class ClipVisualSearch {
+  private embeds: Float32Array | null = null;
+  private embedsMtime = 0;
+  private rows = 0;
+  private sessionPromise: Promise<ort.InferenceSession> | null = null;
+  private tokenizerPromise: Promise<PreTrainedTokenizer> | null = null;
+  private cache = new Map<string, number[]>();
+  private inFlight = new Map<string, Promise<number[]>>();
+  private active = 0;
+  private waitQueue: (() => void)[] = [];
+
+  constructor(private readonly options: ClipSearchOptions) {
+    if (options.cacheDir) {
+      fs.mkdirSync(options.cacheDir, { recursive: true });
+      env.cacheDir = options.cacheDir;
+    }
+  }
+
+  get available(): boolean {
+    if (!fs.existsSync(this.options.embedsPath) || !fs.existsSync(this.options.modelPath)) return false;
+    try {
+      const stat = fs.statSync(this.options.embedsPath);
+      const rows = Math.floor(stat.size / (DIMS * 2));
+      const expected = this.options.getExpectedRows();
+      return rows > 0 && (expected <= 0 || rows === expected);
+    } catch {
+      return false;
+    }
+  }
+
+  private ensureEmbeds(): Float32Array {
+    const stat = fs.statSync(this.options.embedsPath);
+    if (this.embeds && stat.mtimeMs === this.embedsMtime) return this.embeds;
+    const raw = fs.readFileSync(this.options.embedsPath);
+    const f16 = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
+    const rows = Math.floor(f16.length / DIMS);
+    const expected = this.options.getExpectedRows();
+    if (expected > 0 && rows !== expected) {
+      throw new Error(`embeds512 row mismatch: expected ${expected}, got ${rows}`);
+    }
+    const floats = new Float32Array(f16.length);
+    for (let i = 0; i < f16.length; i += 1) floats[i] = halfToFloat(f16[i]);
+    this.rows = rows;
+    this.embeds = floats;
+    this.embedsMtime = stat.mtimeMs;
+    this.cache.clear();
+    return floats;
+  }
+
+  private getSession(): Promise<ort.InferenceSession> {
+    if (!this.sessionPromise) {
+      this.sessionPromise = ort.InferenceSession.create(path.resolve(this.options.modelPath), {
+        executionProviders: ['cpu']
+      }).catch(err => {
+        this.sessionPromise = null;
+        throw err;
+      });
+    }
+    return this.sessionPromise;
+  }
+
+  private getTokenizer(): Promise<PreTrainedTokenizer> {
+    if (!this.tokenizerPromise) {
+      this.tokenizerPromise = AutoTokenizer.from_pretrained(TOKENIZER_ID).catch(err => {
+        this.tokenizerPromise = null;
+        throw err;
+      });
+    }
+    return this.tokenizerPromise;
+  }
+
+  private async runWithSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= MAX_CONCURRENT) {
+      await new Promise<void>(resolve => this.waitQueue.push(resolve));
+    }
+    this.active += 1;
+    try {
+      return await fn();
+    } finally {
+      this.active -= 1;
+      const next = this.waitQueue.shift();
+      if (next) next();
+    }
+  }
+
+  async search(rawQuery: string, limit = 120): Promise<number[]> {
+    if (!this.available) return [];
+    const query = rawQuery.trim().slice(0, 160);
+    if (!query) return [];
+
+    const cacheKey = query.toLowerCase();
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached.slice(0, limit);
+
+    let pending = this.inFlight.get(cacheKey);
+    if (!pending) {
+      pending = this.runWithSlot(() => this.compute(query, cacheKey)).finally(() => {
+        this.inFlight.delete(cacheKey);
+      });
+      this.inFlight.set(cacheKey, pending);
+    }
+
+    const topRows = await pending;
+    return topRows.slice(0, limit);
+  }
+
+  private async compute(query: string, cacheKey: string): Promise<number[]> {
+    const embeds = this.ensureEmbeds();
+    const [tokenizer, session] = await Promise.all([this.getTokenizer(), this.getSession()]);
+
+    // Light art-domain prompt blend works reliably across subjects, colors, and moods.
+    const prompts = [query, `a painting of ${query}`];
+    const encoded = tokenizer(prompts, { padding: 'max_length', max_length: 77, truncation: true });
+    const rawIds = encoded.input_ids.data as BigInt64Array | Int32Array | number[];
+    const ids = rawIds instanceof BigInt64Array ? rawIds : BigInt64Array.from(rawIds, x => BigInt(x));
+    const tensor = new ort.Tensor('int64', ids, [prompts.length, 77]);
+
+    const output = await session.run({ text: tensor });
+    const outData = output.text_embeddings.data as Float32Array;
+
+    const vec = new Float32Array(DIMS);
+    for (let p = 0; p < prompts.length; p += 1) {
+      let norm = 0;
+      const offset = p * DIMS;
+      for (let d = 0; d < DIMS; d += 1) norm += outData[offset + d] ** 2;
+      norm = Math.sqrt(norm) || 1;
+      for (let d = 0; d < DIMS; d += 1) vec[d] += outData[offset + d] / norm;
+    }
+    let vecNorm = 0;
+    for (let d = 0; d < DIMS; d += 1) vecNorm += vec[d] ** 2;
+    vecNorm = Math.sqrt(vecNorm) || 1;
+    for (let d = 0; d < DIMS; d += 1) vec[d] /= vecNorm;
+
+    const scored: [number, number][] = new Array(this.rows);
+    for (let row = 0; row < this.rows; row += 1) {
+      let dot = 0;
+      const off = row * DIMS;
+      for (let d = 0; d < DIMS; d += 1) dot += vec[d] * embeds[off + d];
+      scored[row] = [dot, row];
+    }
+    scored.sort((a, b) => b[0] - a[0]);
+
+    const topRows = scored.slice(0, 200).map(([, row]) => row);
+    if (this.cache.size >= MAX_CACHE) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest) this.cache.delete(oldest);
+    }
+    this.cache.set(cacheKey, topRows);
+    return topRows;
+  }
+}
