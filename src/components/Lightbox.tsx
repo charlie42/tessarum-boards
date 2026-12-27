@@ -67,7 +67,7 @@ export function Lightbox({ item, onClose }: LightboxProps) {
       {!zoomed && (
         <p className="lightbox__caption" onClick={e => e.stopPropagation()}>
           {item.title}
-          {item.subtitle ? `, ${item.subtitle}` : ''} · Click image to zoom in
+          {item.subtitle ? `, ${item.subtitle}` : ''} · Select image to zoom
         </p>
       )}
     </div>

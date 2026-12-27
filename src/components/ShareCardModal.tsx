@@ -210,8 +210,7 @@ export function ShareCardModal({ profile, palette, onClose }: ShareCardModalProp
               {shareUrl ? (
                 <div className="share-panel__row" style={{ margin: 0 }}>
                   <input
-                    className="field"
-                    style={{ fontSize: 13 }}
+                    className="field share-panel__input"
                     readOnly
                     value={shareUrl}
                     onFocus={e => e.currentTarget.select()}

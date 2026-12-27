@@ -166,7 +166,7 @@ export function TasteCardView({
 
       {canSwap && (
         <div className="taste-card__hint-row">
-          <span>Click any painting to swap it with another you liked.</span>
+          <span>Select any painting to swap it with another you liked.</span>
           {isCustomized && (
             <button className="text-link" type="button" onClick={handleResetTiles}>
               Reset tiles

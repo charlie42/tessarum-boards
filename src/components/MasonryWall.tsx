@@ -14,7 +14,7 @@ interface MasonryWallProps {
 }
 
 function columnCountFor(width: number): number {
-  if (width < 680) return 2;
+  if (width < 700) return 2;
   if (width < 1100) return 3;
   return 4;
 }
@@ -23,12 +23,14 @@ export function MasonryWall({ entries, hasMore = false, onLoadMore, renderCard }
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const [cols, setCols] = useState(() => (typeof window !== 'undefined' ? columnCountFor(window.innerWidth) : 4));
+  const [compact, setCompact] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 720 : false));
 
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
     const measure = () => {
       if (el.clientWidth > 0) setCols(columnCountFor(el.clientWidth));
+      setCompact(window.innerWidth <= 720);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -58,10 +60,10 @@ export function MasonryWall({ entries, hasMore = false, onLoadMore, renderCard }
       }
       buckets[shortest].push(entry);
       const ratio = entry.painting.width > 0 ? entry.painting.height / entry.painting.width : 1.25;
-      heights[shortest] += ratio + 0.19;
+      heights[shortest] += ratio + (compact ? 0.09 : 0.19);
     }
     return buckets;
-  }, [entries, cols]);
+  }, [entries, cols, compact]);
 
   return (
     <div ref={hostRef}>

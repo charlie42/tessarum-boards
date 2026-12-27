@@ -304,10 +304,10 @@ export function SwipePage() {
   const roundLabel = roundNumber === 1 ? 'Round 1 · Warm up' : `Round ${roundNumber} · Refine`;
   const roundHint =
     roundNumber > 1
-      ? 'Suggestions are warmer now, so be pickier. Finishes automatically after 10 likes.'
+      ? 'Suggestions are warmer now — be pickier. Finishes at 10 likes.'
       : yesRows.length >= 3
-        ? 'Getting warmer. You can be pickier now. Click the image to zoom.'
-        : 'Start loose: like anything in the right direction. Click the image to zoom.';
+        ? 'Getting warmer — you can be pickier now.'
+        : 'Start loose: like anything in the right direction.';
 
   const cardTransform =
     flyDir !== 0
@@ -449,8 +449,7 @@ export function SwipePage() {
                       {byline}
                       {byline ? ' · ' : ''}
                       <a
-                        className="text-link"
-                        style={{ fontSize: 13 }}
+                        className="inline-link"
                         href={museumHref(currentPainting.page)}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -462,7 +461,7 @@ export function SwipePage() {
                   </div>
                   <button
                     type="button"
-                    className="btn btn--ghost btn--sm"
+                    className="btn btn--ghost btn--sm swipe-card__save"
                     title="Save to My boards"
                     onClick={() => void savePainting(currentPainting.file)}
                   >
@@ -491,7 +490,7 @@ export function SwipePage() {
               </button>
             </div>
 
-            <p className="swipe-hint">Keyboard: ← pass, → like, Backspace undo.</p>
+            <p className="swipe-hint swipe-hint--desktop">Keyboard: ← pass, → like, Backspace undo.</p>
           </>
         ) : (
           <p className="empty-note">Loading next painting...</p>

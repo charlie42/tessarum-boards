@@ -227,11 +227,11 @@ export function BoardPage({ kind }: BoardPageProps) {
               if (draftName.trim()) void renameBoard(ownBoard.id, draftName.trim());
               setRenaming(false);
             }}
-            style={{ display: 'flex', justifyContent: 'center', gap: 8, marginBottom: 10 }}
+            style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginBottom: 10 }}
           >
             <input
               className="field"
-              style={{ maxWidth: 360, textAlign: 'center', fontSize: 22 }}
+              style={{ maxWidth: 360, textAlign: 'center', fontSize: 'clamp(16px, 4.5vw, 22px)' }}
               maxLength={60}
               value={draftName}
               onChange={e => setDraftName(e.target.value)}
@@ -291,7 +291,7 @@ export function BoardPage({ kind }: BoardPageProps) {
               {deleteBusy
                 ? 'Deleting...'
                 : confirmDelete
-                  ? 'Click again to delete (paintings stay saved)'
+                  ? 'Confirm delete (paintings stay saved)'
                   : 'Delete board'}
             </button>
           </div>

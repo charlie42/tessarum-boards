@@ -9,6 +9,23 @@ import { buildSwipeScorer } from '../lib/taste';
 import type { CuratedBoardSummary, PublicBoardSummary } from '../lib/types';
 
 const BATCH = 20;
+const INTRO_DISMISSED_KEY = 'tessarum:intro-dismissed';
+
+function readIntroDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(INTRO_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeIntroDismissed() {
+  try {
+    window.localStorage.setItem(INTRO_DISMISSED_KEY, '1');
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+}
 
 export function ExplorePage() {
   const {
@@ -39,6 +56,7 @@ export function ExplorePage() {
   const [visualLoading, setVisualLoading] = useState(false);
   const [visualForQuery, setVisualForQuery] = useState('');
   const [searchMode, setSearchMode] = useState<'auto' | 'visual' | 'text'>('auto');
+  const [introDismissed, setIntroDismissed] = useState<boolean>(readIntroDismissed);
 
   const takenRef = useRef<Set<number>>(new Set(exploreCacheRef.current?.taken ?? []));
   const screenRef = useRef<number[]>(exploreCacheRef.current?.screen ? [...exploreCacheRef.current.screen] : []);
@@ -296,19 +314,67 @@ export function ExplorePage() {
   }
 
   const swipeLikes = state?.swipeYes.length ?? 0;
+  const savedCount = state ? Object.keys(state.saved).length : 0;
+  const hasInteracted = savedCount > 0 || swipeLikes > 0 || (state?.swipeNo.length ?? 0) > 0;
+
+  // Latch whether the user was already active when Explore mounted so saving a
+  // first painting does not unmount the intro and jump the wall under their thumb.
+  const initialActiveRef = useRef<boolean | null>(null);
+  if (state && initialActiveRef.current === null) {
+    initialActiveRef.current = hasInteracted;
+  }
+
+  useEffect(() => {
+    if (hasInteracted) {
+      writeIntroDismissed();
+    }
+  }, [hasInteracted]);
+
   const isSearching = Boolean(query.trim() || similarArtist);
+  const showIntro =
+    Boolean(state) && !introDismissed && initialActiveRef.current === false && !isSearching && tab === 'wall';
   const hasVisualReady = visualRows.length > 0 && visualForQuery === query.trim();
   const textCount = textResult?.rows.length ?? 0;
+  const approxCount =
+    paintings.length >= 1000
+      ? `${(Math.floor(paintings.length / 1000) * 1000).toLocaleString()}+`
+      : '11,000+';
+
+  function dismissIntro() {
+    setIntroDismissed(true);
+    writeIntroDismissed();
+  }
 
   return (
     <main className="main main--explore">
       <div className="explore-top">
+        {showIntro && (
+          <div className="explore-intro">
+            <p className="explore-intro__text">
+              Free Pinterest-style mood boards for {approxCount} public-domain museum paintings. No ads, no account
+              needed. As you save paintings, the feed adapts to your taste. A{' '}
+              <Link className="inline-link explore-intro__link" to="/boards/swipe">
+                1&#8209;min taste test
+              </Link>{' '}
+              personalizes your feed from the start.
+            </p>
+            <button
+              className="explore-intro__dismiss"
+              type="button"
+              aria-label="Dismiss note"
+              onClick={dismissIntro}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         <div className="search-box">
           <Search className="search-box__icon" size={16} />
           <input
             className="search-box__input"
             type="search"
-            placeholder="Search by mood, subject, or artist..."
+            placeholder="Search mood or artist..."
             aria-label="Search paintings and artists"
             value={inputValue}
             onChange={e => handleSearchInput(e.target.value)}
@@ -360,17 +426,19 @@ export function ExplorePage() {
               </button>
             </div>
 
-            <div className="explore-bar__right">
-              {tab === 'wall' && (
-                <>
-                  <span className="explore-bar__note">Adapts as you save</span>
-                  <span className="explore-bar__sep" aria-hidden="true">·</span>
-                </>
-              )}
-              <Link className="explore-taste-link" to="/boards/swipe">
-                {swipeLikes >= 10 ? 'Refine in taste test' : '1-min taste test'} <ArrowRight size={14} />
-              </Link>
-            </div>
+            {!showIntro && (
+              <div className="explore-bar__right">
+                {tab === 'wall' && (
+                  <>
+                    <span className="explore-bar__note">Adapts as you save</span>
+                    <span className="explore-bar__sep" aria-hidden="true">·</span>
+                  </>
+                )}
+                <Link className="explore-taste-link" to="/boards/swipe">
+                  {swipeLikes >= 10 ? 'Refine in taste test' : '1-min taste test'} <ArrowRight size={14} />
+                </Link>
+              </div>
+            )}
           </div>
         ) : (
           textResult &&
@@ -405,7 +473,7 @@ export function ExplorePage() {
             <span>
               Paintings visually similar to <strong>{similarArtist}</strong> ({similarEntries.length})
             </span>
-            <div style={{ display: 'flex', gap: 16 }}>
+            <div className="search-summary__actions">
               <button className="text-link" type="button" onClick={() => setSearchQuery(similarArtist)}>
                 Show works by {similarArtist}
               </button>

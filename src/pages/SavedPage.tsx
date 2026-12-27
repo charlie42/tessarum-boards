@@ -119,8 +119,7 @@ export function SavedPage() {
           </div>
           <form className="account-bar__form" onSubmit={handleSaveProfile}>
             <input
-              className="field"
-              style={{ width: 210, padding: '8px 12px', fontSize: 14 }}
+              className="field account-bar__input"
               placeholder="username"
               value={handleInput}
               onChange={e => setHandleInput(e.target.value)}

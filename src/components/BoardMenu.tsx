@@ -89,8 +89,7 @@ export function BoardMenu({ file, anchorRect, onClose }: BoardMenuProps) {
 
         {state.boards.length > 6 && (
           <input
-            className="field"
-            style={{ padding: '8px 10px', fontSize: 14, marginBottom: 10 }}
+            className="field board-menu__filter"
             type="search"
             placeholder="Filter boards..."
             value={filter}

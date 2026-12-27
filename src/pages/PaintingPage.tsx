@@ -155,7 +155,7 @@ export function PaintingPage() {
             height={painting.height}
           />
           <span className="painting-view__zoom-hint">
-            <ZoomIn size={12} /> Click to zoom
+            <ZoomIn size={12} /> Zoom
           </span>
         </div>
 
@@ -164,7 +164,7 @@ export function PaintingPage() {
           <p className="painting-view__artist">
             {painting.artist ? (
               <>
-                <Link className="text-link" style={{ fontSize: 16 }} to={`/boards?q=${encodeURIComponent(painting.artist)}`}>
+                <Link className="inline-link" to={`/boards?q=${encodeURIComponent(painting.artist)}`}>
                   {painting.artist}
                 </Link>
                 {at ? `${at.startsWith('(') ? ' ' : ', '}${at}` : ''}
