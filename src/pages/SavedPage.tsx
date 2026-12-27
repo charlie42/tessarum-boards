@@ -1,5 +1,5 @@
 import { Check, Copy, Globe, Lock, Share2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MasonryWall, type WallEntry } from '../components/MasonryWall';
 import { PaintingCard } from '../components/PaintingCard';
@@ -19,6 +19,8 @@ export function SavedPage() {
   } = useApp();
 
   const [newBoardName, setNewBoardName] = useState('');
+  const [creatingBoard, setCreatingBoard] = useState(false);
+  const creatingBoardRef = useRef(false);
   const [filter, setFilter] = useState<'all' | 'unorganized'>('all');
   const [handleInput, setHandleInput] = useState(state?.handle ?? '');
   const [handleError, setHandleError] = useState<string | null>(null);
@@ -57,11 +59,21 @@ export function SavedPage() {
 
   async function handleCreateBoard(e: React.FormEvent) {
     e.preventDefault();
+    if (creatingBoardRef.current) return;
     const name = newBoardName.trim();
     if (!name) return;
-    const created = await createBoard(name);
-    setNewBoardName('');
-    if (created) navigate(`/boards/board/${created.id}`);
+    creatingBoardRef.current = true;
+    setCreatingBoard(true);
+    try {
+      const created = await createBoard(name);
+      if (created) {
+        setNewBoardName('');
+        navigate(`/boards/board/${created.id}`);
+      }
+    } finally {
+      creatingBoardRef.current = false;
+      setCreatingBoard(false);
+    }
   }
 
   async function handleSaveProfile(e: React.FormEvent) {
@@ -174,8 +186,13 @@ export function SavedPage() {
             value={newBoardName}
             onChange={e => setNewBoardName(e.target.value)}
           />
-          <button className="btn btn--ghost btn--sm" type="submit" style={{ alignSelf: 'flex-start' }}>
-            Create
+          <button
+            className="btn btn--ghost btn--sm"
+            type="submit"
+            disabled={creatingBoard}
+            style={{ alignSelf: 'flex-start' }}
+          >
+            {creatingBoard ? 'Creating...' : 'Create'}
           </button>
         </form>
       </div>

@@ -4,7 +4,7 @@
  * the repository can run `yarn dev` immediately without the full museum archive.
  *
  * Usage:
- *   yarn sample-data
+ *   yarn sample-data [--out <dir>] [--force]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,9 +14,53 @@ import { buildFixtureData } from '../tests/fixture.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const imagesDir = path.resolve(ROOT, process.env.IMAGES_DIR ?? './images');
+
+function parseArgs(argv: string[]): { outDir: string; force: boolean } {
+  let outDir = process.env.IMAGES_DIR || './images';
+  let force = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--force' || arg === '-f') {
+      force = true;
+    } else if (arg === '--out') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('-')) {
+        console.error('Error: --out requires a directory path.\nUsage: yarn sample-data [--out <dir>] [--force]');
+        process.exit(1);
+      }
+      outDir = next;
+      i += 1;
+    } else if (arg.startsWith('--out=')) {
+      const val = arg.slice('--out='.length);
+      if (!val) {
+        console.error('Error: --out requires a directory path.\nUsage: yarn sample-data [--out <dir>] [--force]');
+        process.exit(1);
+      }
+      outDir = val;
+    } else {
+      console.error(`Unknown argument: ${arg}\nUsage: yarn sample-data [--out <dir>] [--force]`);
+      process.exit(1);
+    }
+  }
+  return { outDir, force };
+}
+
+function hasExistingFiles(dir: string): boolean {
+  if (!fs.existsSync(dir)) return false;
+  return fs.readdirSync(dir).some(name => !name.startsWith('.'));
+}
+
+const { outDir, force } = parseArgs(process.argv.slice(2));
+const imagesDir = path.resolve(ROOT, outDir);
 const swipeDir = path.join(imagesDir, 'swipe');
 const wallDir = path.join(imagesDir, 'swipe-wall');
+
+if (!force && (hasExistingFiles(swipeDir) || hasExistingFiles(wallDir))) {
+  console.error(
+    `Refusing to overwrite existing painting data in ${imagesDir}. Pass --force to overwrite, or --out <dir> for a different folder.`
+  );
+  process.exit(1);
+}
 
 fs.mkdirSync(swipeDir, { recursive: true });
 fs.mkdirSync(wallDir, { recursive: true });

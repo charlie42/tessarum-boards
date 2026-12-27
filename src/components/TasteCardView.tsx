@@ -17,7 +17,7 @@ interface TasteCardViewProps {
   nextRoundNumber: number;
   roundSize: number;
   onRateMore: () => void;
-  onStartOver: () => void;
+  onStartOver: () => Promise<boolean>;
 }
 
 function readStoredSlots(profileKey: string, candidates: Painting[], expectedLen: number): string[] | null {
@@ -153,9 +153,9 @@ export function TasteCardView({
     writeStoredSlots(profileKey, null);
   }
 
-  function handleStartOverClick() {
-    writeStoredSlots(profileKey, null);
-    onStartOver();
+  async function handleStartOverClick() {
+    const ok = await onStartOver();
+    if (ok) writeStoredSlots(profileKey, null);
   }
 
   return (

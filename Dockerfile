@@ -16,7 +16,9 @@ COPY --from=build /app/package.json /app/yarn.lock ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
-RUN mkdir -p /app/data/hf-cache /app/log && chown -R 1001:1001 /app/data /app/log
-USER 1001:1001
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+ && mkdir -p /app/data/hf-cache /app/log && chown -R 1001:1001 /app/data /app/log
 EXPOSE 3100
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "dist-server/index.js"]

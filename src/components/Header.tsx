@@ -1,10 +1,13 @@
 import { LogOut, User } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 
 export function Header() {
   const { pathname } = useLocation();
   const { user, state, openAuthModal, signOut } = useApp();
+  const [signingOut, setSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
 
   const isExplore = pathname === '/boards' || pathname.startsWith('/boards/curated');
   const isSwipe = pathname === '/boards/swipe' || pathname === '/swipe';
@@ -43,7 +46,23 @@ export function Header() {
               <User size={13} />
               <span>{state?.handle ? `@${state.handle}` : user.name || 'Account'}</span>
             </Link>
-            <button className="text-link" type="button" onClick={() => void signOut()} title="Sign out">
+            <button
+              className="text-link"
+              type="button"
+              disabled={signingOut}
+              onClick={async () => {
+                if (signingOutRef.current) return;
+                signingOutRef.current = true;
+                setSigningOut(true);
+                try {
+                  await signOut();
+                } finally {
+                  signingOutRef.current = false;
+                  setSigningOut(false);
+                }
+              }}
+              title="Sign out"
+            >
               <LogOut size={13} />
             </button>
           </>

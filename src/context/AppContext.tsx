@@ -12,6 +12,7 @@ import {
 import type { BoardRecord, Painting, RawIndex, UserAccount, UserState } from '../lib/types';
 
 interface ToastState {
+  id: number;
   message: string;
   undoLabel?: string;
   onUndo?: () => void;
@@ -51,7 +52,7 @@ interface AppContextValue {
   unsavePainting: (file: string) => Promise<void>;
   createBoard: (name: string, file?: string) => Promise<BoardRecord | null>;
   renameBoard: (id: string, name: string) => Promise<void>;
-  deleteBoard: (id: string) => Promise<void>;
+  deleteBoard: (id: string) => Promise<boolean>;
   toggleOnBoard: (boardId: string, file: string) => Promise<void>;
   addToBoard: (boardId: string, file: string) => Promise<void>;
   removeFromBoard: (boardId: string, file: string, withUndo?: boolean) => Promise<void>;
@@ -60,9 +61,9 @@ interface AppContextValue {
   setProfile: (handle: string, displayName?: string) => Promise<void>;
   hidePainting: (file: string, onRestore?: () => void) => Promise<void>;
   markOpened: (file: string) => void;
-  recordSwipe: (file: string, liked: boolean) => Promise<void>;
-  undoSwipe: (file: string) => Promise<void>;
-  resetSwipes: () => Promise<void>;
+  recordSwipe: (file: string, liked: boolean) => Promise<boolean>;
+  undoSwipe: (file: string) => Promise<boolean>;
+  resetSwipes: () => Promise<boolean>;
   refreshState: () => Promise<void>;
   signOut: () => Promise<void>;
   showToast: (message: string, onUndo?: () => void) => void;
@@ -91,15 +92,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const fatigueRef = useRef<Map<number, number>>(new Map());
   const exploreCacheRef = useRef<ExploreWallCache | null>(null);
+  const stateRef = useRef<UserState | null>(state);
+  stateRef.current = state;
+  const sessionGenRef = useRef(0);
 
   const showToast = useCallback((message: string, onUndo?: () => void) => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    setToast({ message, undoLabel: onUndo ? 'Undo' : undefined, onUndo });
+    setToast({ id: Date.now(), message, undoLabel: onUndo ? 'Undo' : undefined, onUndo });
     toastTimer.current = window.setTimeout(() => setToast(null), 5000);
   }, []);
 
   const refreshState = useCallback(async () => {
     const res = await api.getState();
+    sessionGenRef.current += 1;
     setState(res.state);
     setUser(res.user);
   }, []);
@@ -222,40 +227,90 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [state]
   );
 
-  const savePainting = useCallback(async (file: string) => {
-    const now = Date.now();
-    setState(prev => {
-      if (!prev) return prev;
-      const hidden = { ...prev.hidden };
-      delete hidden[file];
-      return { ...prev, saved: { ...prev.saved, [file]: now }, hidden };
-    });
-    try {
-      await api.savePainting(file);
-    } catch {
-      showToast('Could not save right now.');
-    }
-  }, [showToast]);
-
-  const unsavePainting = useCallback(async (file: string) => {
-    setState(prev => {
-      if (!prev) return prev;
-      const saved = { ...prev.saved };
-      delete saved[file];
-      const boards = prev.boards.map(b => {
-        if (!b.files[file]) return b;
-        const files = { ...b.files };
-        delete files[file];
-        return { ...b, files };
+  const savePainting = useCallback(
+    async (file: string) => {
+      const gen = sessionGenRef.current;
+      const prevSaved = stateRef.current?.saved[file];
+      const prevHidden = stateRef.current?.hidden[file];
+      const now = Date.now();
+      setState(prev => {
+        if (!prev) return prev;
+        const hidden = { ...prev.hidden };
+        delete hidden[file];
+        return { ...prev, saved: { ...prev.saved, [file]: now }, hidden };
       });
-      return { ...prev, saved, boards };
-    });
-    await api.unsavePainting(file).catch(() => {});
-  }, []);
+      try {
+        await api.savePainting(file);
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        setState(prev => {
+          if (!prev) return prev;
+          const saved = { ...prev.saved };
+          if (saved[file] === now) {
+            if (prevSaved !== undefined) saved[file] = prevSaved;
+            else delete saved[file];
+          }
+          const hidden = { ...prev.hidden };
+          if (prevHidden !== undefined && hidden[file] === undefined && !saved[file]) {
+            hidden[file] = prevHidden;
+          }
+          return { ...prev, saved, hidden };
+        });
+        showToast(err instanceof Error ? err.message : 'Could not save right now.');
+      }
+    },
+    [showToast]
+  );
+
+  const unsavePainting = useCallback(
+    async (file: string) => {
+      const gen = sessionGenRef.current;
+      const cur = stateRef.current;
+      const prevSaved = cur?.saved[file];
+      const prevBoardEntries = (cur?.boards ?? [])
+        .filter(b => b.files[file] !== undefined)
+        .map(b => [b.id, b.files[file]] as const);
+      setState(prev => {
+        if (!prev) return prev;
+        const saved = { ...prev.saved };
+        delete saved[file];
+        const boards = prev.boards.map(b => {
+          if (!b.files[file]) return b;
+          const files = { ...b.files };
+          delete files[file];
+          return { ...b, files };
+        });
+        return { ...prev, saved, boards };
+      });
+      try {
+        await api.unsavePainting(file);
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        const boardMap = new Map(prevBoardEntries);
+        setState(prev => {
+          if (!prev) return prev;
+          const saved =
+            prevSaved !== undefined && prev.saved[file] === undefined
+              ? { ...prev.saved, [file]: prevSaved }
+              : prev.saved;
+          const boards = prev.boards.map(b => {
+            const addedAt = boardMap.get(b.id);
+            if (addedAt === undefined || b.files[file] !== undefined) return b;
+            return { ...b, files: { ...b.files, [file]: addedAt } };
+          });
+          return { ...prev, saved, boards };
+        });
+        showToast(err instanceof Error ? err.message : 'Could not remove saved painting right now.');
+      }
+    },
+    [showToast]
+  );
 
   const createBoard = useCallback(async (name: string, file?: string) => {
+    const gen = sessionGenRef.current;
     try {
       const { board } = await api.createBoard(name, file);
+      if (sessionGenRef.current !== gen) return board;
       setState(prev => {
         if (!prev) return prev;
         const saved = file ? { ...prev.saved, [file]: prev.saved[file] ?? Date.now() } : prev.saved;
@@ -263,44 +318,123 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       return board;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not create board.');
+      if (sessionGenRef.current === gen) {
+        showToast(err instanceof Error ? err.message : 'Could not create board.');
+      }
       return null;
     }
   }, [showToast]);
 
-  const renameBoard = useCallback(async (id: string, name: string) => {
-    setState(prev =>
-      prev ? { ...prev, boards: prev.boards.map(b => (b.id === id ? { ...b, name } : b)) } : prev
-    );
-    await api.renameBoard(id, name).catch(() => {});
-  }, []);
+  const renameBoard = useCallback(
+    async (id: string, name: string) => {
+      const trimmed = name.trim().slice(0, 60);
+      if (!trimmed) return;
+      const gen = sessionGenRef.current;
+      const prevName = stateRef.current?.boards.find(b => b.id === id)?.name;
+      setState(prev =>
+        prev ? { ...prev, boards: prev.boards.map(b => (b.id === id ? { ...b, name: trimmed } : b)) } : prev
+      );
+      try {
+        await api.renameBoard(id, trimmed);
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        if (prevName !== undefined) {
+          setState(prev =>
+            prev
+              ? {
+                  ...prev,
+                  boards: prev.boards.map(b => (b.id === id && b.name === trimmed ? { ...b, name: prevName } : b))
+                }
+              : prev
+          );
+        }
+        showToast(err instanceof Error ? err.message : 'Could not rename board right now.');
+      }
+    },
+    [showToast]
+  );
 
-  const deleteBoard = useCallback(async (id: string) => {
-    setState(prev => (prev ? { ...prev, boards: prev.boards.filter(b => b.id !== id) } : prev));
-    await api.deleteBoard(id).catch(() => {});
-  }, []);
+  const deleteBoard = useCallback(
+    async (id: string) => {
+      const gen = sessionGenRef.current;
+      try {
+        await api.deleteBoard(id);
+        if (sessionGenRef.current === gen) {
+          setState(prev => (prev ? { ...prev, boards: prev.boards.filter(b => b.id !== id) } : prev));
+        }
+        return true;
+      } catch (err) {
+        if (sessionGenRef.current === gen) {
+          showToast(err instanceof Error ? err.message : 'Could not delete board right now.');
+        }
+        return false;
+      }
+    },
+    [showToast]
+  );
 
-  const addToBoard = useCallback(async (boardId: string, file: string) => {
-    const now = Date.now();
-    setState(prev => {
-      if (!prev) return prev;
-      const hidden = { ...prev.hidden };
-      delete hidden[file];
-      return {
-        ...prev,
-        hidden,
-        saved: { ...prev.saved, [file]: prev.saved[file] ?? now },
-        boards: prev.boards.map(b =>
-          b.id === boardId ? { ...b, files: { ...b.files, [file]: now }, updatedAt: now } : b
-        )
-      };
-    });
-    await api.addToBoard(boardId, file).catch(() => {});
-  }, []);
+  const addToBoard = useCallback(
+    async (boardId: string, file: string) => {
+      const gen = sessionGenRef.current;
+      const cur = stateRef.current;
+      const prevSaved = cur?.saved[file];
+      const prevHidden = cur?.hidden[file];
+      const prevBoard = cur?.boards.find(b => b.id === boardId);
+      const prevAddedAt = prevBoard?.files[file];
+      const prevUpdatedAt = prevBoard?.updatedAt;
+      const now = Date.now();
+      setState(prev => {
+        if (!prev) return prev;
+        const hidden = { ...prev.hidden };
+        delete hidden[file];
+        return {
+          ...prev,
+          hidden,
+          saved: { ...prev.saved, [file]: prev.saved[file] ?? now },
+          boards: prev.boards.map(b =>
+            b.id === boardId ? { ...b, files: { ...b.files, [file]: now }, updatedAt: now } : b
+          )
+        };
+      });
+      try {
+        await api.addToBoard(boardId, file);
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        setState(prev => {
+          if (!prev) return prev;
+          const boards = prev.boards.map(b => {
+            if (b.id !== boardId) return b;
+            const files = { ...b.files };
+            if (files[file] === now) {
+              if (prevAddedAt !== undefined) files[file] = prevAddedAt;
+              else delete files[file];
+            }
+            const updatedAt = b.updatedAt === now && prevUpdatedAt !== undefined ? prevUpdatedAt : b.updatedAt;
+            return { ...b, files, updatedAt };
+          });
+          const saved = { ...prev.saved };
+          const stillOnAnyBoard = boards.some(b => b.files[file] !== undefined);
+          if (prevSaved === undefined && saved[file] === now && !stillOnAnyBoard) {
+            delete saved[file];
+          }
+          const hidden = { ...prev.hidden };
+          if (prevHidden !== undefined && hidden[file] === undefined && !saved[file]) {
+            hidden[file] = prevHidden;
+          }
+          return { ...prev, hidden, saved, boards };
+        });
+        showToast(err instanceof Error ? err.message : 'Could not add to board right now.');
+      }
+    },
+    [showToast]
+  );
 
   const removeFromBoard = useCallback(
     async (boardId: string, file: string, withUndo = false) => {
-      const boardName = state?.boards.find(b => b.id === boardId)?.name ?? 'board';
+      const gen = sessionGenRef.current;
+      const board = stateRef.current?.boards.find(b => b.id === boardId);
+      const boardName = board?.name ?? 'board';
+      const prevAddedAt = board?.files[file];
       setState(prev => {
         if (!prev) return prev;
         return {
@@ -313,23 +447,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           })
         };
       });
-      await api.removeFromBoard(boardId, file).catch(() => {});
-      if (withUndo) {
-        showToast(`Removed from ${boardName}.`, () => {
-          void addToBoard(boardId, file);
-        });
+      try {
+        await api.removeFromBoard(boardId, file);
+        if (withUndo && sessionGenRef.current === gen) {
+          showToast(`Removed from ${boardName}.`, () => {
+            void addToBoard(boardId, file);
+          });
+        }
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        if (prevAddedAt !== undefined) {
+          setState(prev => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              boards: prev.boards.map(b =>
+                b.id === boardId && b.files[file] === undefined
+                  ? { ...b, files: { ...b.files, [file]: prevAddedAt } }
+                  : b
+              )
+            };
+          });
+        }
+        showToast(err instanceof Error ? err.message : 'Could not remove from board right now.');
       }
     },
-    [state, showToast, addToBoard]
+    [showToast, addToBoard]
   );
 
   const toggleOnBoard = useCallback(
     async (boardId: string, file: string) => {
-      const has = Boolean(state?.boards.find(b => b.id === boardId)?.files[file]);
+      const has = Boolean(stateRef.current?.boards.find(b => b.id === boardId)?.files[file]);
       if (has) await removeFromBoard(boardId, file, false);
       else await addToBoard(boardId, file);
     },
-    [state, addToBoard, removeFromBoard]
+    [addToBoard, removeFromBoard]
   );
 
   const setBoardSharing = useCallback(
@@ -353,12 +505,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  const setLikesSharing = useCallback(async (enabled: boolean) => {
-    const updated = await api.setLikesSharing(enabled);
-    setState(prev =>
-      prev ? { ...prev, shareLikes: updated.shareLikes, likesShareCode: updated.likesShareCode } : prev
-    );
-  }, []);
+  const setLikesSharing = useCallback(
+    async (enabled: boolean) => {
+      try {
+        const updated = await api.setLikesSharing(enabled);
+        setState(prev =>
+          prev ? { ...prev, shareLikes: updated.shareLikes, likesShareCode: updated.likesShareCode } : prev
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update sharing right now.');
+      }
+    },
+    [showToast]
+  );
 
   const setProfile = useCallback(async (handle: string, displayName?: string) => {
     const res = await api.setProfile(handle, displayName);
@@ -369,8 +528,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const hidePainting = useCallback(
     async (file: string, onRestore?: () => void) => {
-      const prevSaved = state?.saved[file];
-      const prevBoardIds = state?.boards.filter(b => b.files[file]).map(b => b.id) ?? [];
+      const gen = sessionGenRef.current;
+      const cur = stateRef.current;
+      const prevSaved = cur?.saved[file];
+      const prevHidden = cur?.hidden[file];
+      const prevBoardEntries = (cur?.boards ?? [])
+        .filter(b => b.files[file] !== undefined)
+        .map(b => [b.id, b.files[file]] as const);
+      const now = Date.now();
       setState(prev => {
         if (!prev) return prev;
         const saved = { ...prev.saved };
@@ -381,27 +546,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           delete files[file];
           return { ...b, files };
         });
-        return { ...prev, saved, boards, hidden: { ...prev.hidden, [file]: Date.now() } };
+        return { ...prev, saved, boards, hidden: { ...prev.hidden, [file]: now } };
       });
-      await api.hidePainting(file).catch(() => {});
-      showToast("Hidden. You'll see less like it.", () => {
-        void api.unhidePainting(file);
+      try {
+        await api.hidePainting(file);
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return;
+        const boardMap = new Map(prevBoardEntries);
         setState(prev => {
           if (!prev) return prev;
           const hidden = { ...prev.hidden };
-          delete hidden[file];
-          const saved = prevSaved ? { ...prev.saved, [file]: prevSaved } : prev.saved;
-          const boards = prev.boards.map(b =>
-            prevBoardIds.includes(b.id) ? { ...b, files: { ...b.files, [file]: Date.now() } } : b
-          );
+          if (hidden[file] === now) {
+            if (prevHidden !== undefined) hidden[file] = prevHidden;
+            else delete hidden[file];
+          }
+          const saved =
+            prevSaved !== undefined && prev.saved[file] === undefined
+              ? { ...prev.saved, [file]: prevSaved }
+              : prev.saved;
+          const boards = prev.boards.map(b => {
+            const addedAt = boardMap.get(b.id);
+            if (addedAt === undefined || b.files[file] !== undefined) return b;
+            return { ...b, files: { ...b.files, [file]: addedAt } };
+          });
           return { ...prev, hidden, saved, boards };
         });
-        if (prevSaved) void api.savePainting(file);
-        for (const bid of prevBoardIds) void api.addToBoard(bid, file);
         onRestore?.();
+        showToast(err instanceof Error ? err.message : 'Could not hide painting right now.');
+        return;
+      }
+      if (sessionGenRef.current !== gen) return;
+      showToast("Hidden. You'll see less like it.", () => {
+        void (async () => {
+          try {
+            await api.unhidePainting(file);
+            if (prevSaved !== undefined) await api.savePainting(file);
+            for (const [bid] of prevBoardEntries) await api.addToBoard(bid, file);
+            if (sessionGenRef.current !== gen) return;
+            const boardMap = new Map(prevBoardEntries);
+            setState(prev => {
+              if (!prev) return prev;
+              const hidden = { ...prev.hidden };
+              delete hidden[file];
+              const saved = prevSaved !== undefined ? { ...prev.saved, [file]: prevSaved } : prev.saved;
+              const boards = prev.boards.map(b => {
+                const addedAt = boardMap.get(b.id);
+                return addedAt !== undefined ? { ...b, files: { ...b.files, [file]: addedAt } } : b;
+              });
+              return { ...prev, hidden, saved, boards };
+            });
+            onRestore?.();
+          } catch {
+            if (sessionGenRef.current !== gen) return;
+            await refreshState().catch(() => {});
+            showToast('Could not undo hide right now.');
+          }
+        })();
       });
     },
-    [state, showToast]
+    [refreshState, showToast]
   );
 
   const markOpened = useCallback((file: string) => {
@@ -409,40 +612,132 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void api.markOpened(file);
   }, []);
 
-  const recordSwipe = useCallback(async (file: string, liked: boolean) => {
-    setState(prev => {
-      if (!prev) return prev;
-      const yes = prev.swipeYes.filter(f => f !== file);
-      const no = prev.swipeNo.filter(f => f !== file);
-      if (liked) yes.push(file);
-      else no.push(file);
-      return { ...prev, swipeYes: yes, swipeNo: no };
-    });
-    await api.recordSwipe(file, liked).catch(() => {});
-  }, []);
+  const recordSwipe = useCallback(
+    async (file: string, liked: boolean) => {
+      const gen = sessionGenRef.current;
+      const cur = stateRef.current;
+      const prevYes = cur?.swipeYes.includes(file) ?? false;
+      const prevNo = cur?.swipeNo.includes(file) ?? false;
+      setState(prev => {
+        if (!prev) return prev;
+        const yes = prev.swipeYes.filter(f => f !== file);
+        const no = prev.swipeNo.filter(f => f !== file);
+        if (liked) yes.push(file);
+        else no.push(file);
+        return { ...prev, swipeYes: yes, swipeNo: no };
+      });
+      try {
+        await api.recordSwipe(file, liked);
+        return true;
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return false;
+        setState(prev => {
+          if (!prev) return prev;
+          const matchesThisSwipe = liked ? prev.swipeYes.includes(file) : prev.swipeNo.includes(file);
+          if (!matchesThisSwipe) return prev;
+          const yes = prev.swipeYes.filter(f => f !== file);
+          const no = prev.swipeNo.filter(f => f !== file);
+          if (prevYes) yes.push(file);
+          else if (prevNo) no.push(file);
+          return { ...prev, swipeYes: yes, swipeNo: no };
+        });
+        showToast(err instanceof Error ? err.message : 'Could not save swipe right now.');
+        return false;
+      }
+    },
+    [showToast]
+  );
 
-  const undoSwipe = useCallback(async (file: string) => {
-    setState(prev => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        swipeYes: prev.swipeYes.filter(f => f !== file),
-        swipeNo: prev.swipeNo.filter(f => f !== file)
-      };
-    });
-    await api.undoSwipe(file).catch(() => {});
-  }, []);
+  const undoSwipe = useCallback(
+    async (file: string) => {
+      const gen = sessionGenRef.current;
+      const cur = stateRef.current;
+      const prevYes = cur?.swipeYes.includes(file) ?? false;
+      const prevNo = cur?.swipeNo.includes(file) ?? false;
+      setState(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          swipeYes: prev.swipeYes.filter(f => f !== file),
+          swipeNo: prev.swipeNo.filter(f => f !== file)
+        };
+      });
+      try {
+        await api.undoSwipe(file);
+        return true;
+      } catch (err) {
+        if (sessionGenRef.current !== gen) return false;
+        setState(prev => {
+          if (!prev) return prev;
+          if (prev.swipeYes.includes(file) || prev.swipeNo.includes(file)) return prev;
+          const yes = prevYes ? [...prev.swipeYes, file] : prev.swipeYes;
+          const no = prevNo ? [...prev.swipeNo, file] : prev.swipeNo;
+          return { ...prev, swipeYes: yes, swipeNo: no };
+        });
+        showToast(err instanceof Error ? err.message : 'Could not undo swipe right now.');
+        return false;
+      }
+    },
+    [showToast]
+  );
 
   const resetSwipes = useCallback(async () => {
-    setState(prev => (prev ? { ...prev, swipeYes: [], swipeNo: [] } : prev));
-    await api.resetSwipes().catch(() => {});
-  }, []);
+    const gen = sessionGenRef.current;
+    try {
+      await api.resetSwipes();
+      if (sessionGenRef.current === gen) {
+        setState(prev => (prev ? { ...prev, swipeYes: [], swipeNo: [] } : prev));
+      }
+      return true;
+    } catch (err) {
+      if (sessionGenRef.current === gen) {
+        showToast(err instanceof Error ? err.message : 'Could not reset swipes right now.');
+      }
+      return false;
+    }
+  }, [showToast]);
 
   const signOut = useCallback(async () => {
-    await api.signOut().catch(() => {});
-    await refreshState();
-    showToast('Signed out.');
-  }, [refreshState, showToast]);
+    try {
+      await api.signOut();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not sign out right now.');
+      return;
+    }
+    sessionGenRef.current += 1;
+    exploreCacheRef.current = null;
+    try {
+      const res = await api.getState();
+      setState(res.state);
+      setUser(res.user);
+      if (res.user) {
+        showToast('Could not sign out. Please try again.');
+        return;
+      }
+      showToast('Signed out.');
+    } catch {
+      setUser(null);
+      setState(prev =>
+        prev
+          ? {
+              ownerId: '',
+              isGuest: true,
+              handle: null,
+              displayName: null,
+              shareLikes: false,
+              likesShareCode: null,
+              saved: {},
+              hidden: {},
+              opened: {},
+              swipeYes: [],
+              swipeNo: [],
+              boards: []
+            }
+          : prev
+      );
+      showToast('Signed out. Reload to finish refreshing.');
+    }
+  }, [showToast]);
 
   return (
     <AppContext.Provider
@@ -488,7 +783,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     >
       {children}
       {toast && (
-        <div className="toast" role="status">
+        <div key={toast.id} className="toast" role="status">
           <span>{toast.message}</span>
           {toast.onUndo && (
             <button

@@ -1,6 +1,6 @@
 import { ArrowRight, Search, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { MasonryWall, type WallEntry } from '../components/MasonryWall';
 import { PaintingCard } from '../components/PaintingCard';
 import { useApp } from '../context/AppContext';
@@ -24,6 +24,7 @@ export function ExplorePage() {
     hidePainting
   } = useApp();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const query = params.get('q') ?? '';
   const similarArtist = params.get('similar') ?? '';
   const tab = params.get('tab') === 'boards' ? 'boards' : 'wall';
@@ -44,11 +45,29 @@ export function ExplorePage() {
   const feedRef = useRef<WallEntry[]>(feedEntries);
   feedRef.current = feedEntries;
   const restoredScrollRef = useRef(false);
+  const searchDebounceRef = useRef<number | null>(null);
+  const syncSeqRef = useRef(0);
+  const minSyncIdRef = useRef(0);
+
+  const cancelPendingSearch = useCallback(() => {
+    if (searchDebounceRef.current !== null) {
+      window.clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelPendingSearch, [cancelPendingSearch]);
 
   useEffect(() => {
-    setInputValue(query);
     setSearchMode('auto');
-  }, [query]);
+    const syncId = (location.state as { searchSyncId?: number } | null)?.searchSyncId;
+    if (typeof syncId === 'number' && syncId >= minSyncIdRef.current) {
+      return;
+    }
+    minSyncIdRef.current = ++syncSeqRef.current;
+    cancelPendingSearch();
+    setInputValue(query);
+  }, [query, location.key, location.state, cancelPendingSearch]);
 
   // Restore scroll position when returning to a cached Explore wall.
   useEffect(() => {
@@ -216,26 +235,62 @@ export function ExplorePage() {
     return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
   }, [activeSearchKind, visualForQuery, query, visualRows, textResult, paintings]);
 
+  const commitSearchQuery = useCallback(
+    (next: string) => {
+      cancelPendingSearch();
+      const nextUrlQ = next.trim() ? next : '';
+      const syncId = ++syncSeqRef.current;
+      setParams(
+        prev => {
+          const curQ = prev.get('q') ?? '';
+          const p = new URLSearchParams(prev);
+          p.delete('similar');
+          if (nextUrlQ) {
+            p.set('q', nextUrlQ);
+            p.delete('tab');
+          } else {
+            p.delete('q');
+          }
+          if (
+            (p.get('q') ?? '') === curQ &&
+            p.get('similar') === prev.get('similar') &&
+            p.get('tab') === prev.get('tab')
+          ) {
+            return prev;
+          }
+          return p;
+        },
+        { replace: true, state: { searchSyncId: syncId } }
+      );
+    },
+    [cancelPendingSearch, setParams]
+  );
+
+  function handleSearchInput(next: string) {
+    setInputValue(next);
+    cancelPendingSearch();
+    searchDebounceRef.current = window.setTimeout(() => {
+      searchDebounceRef.current = null;
+      commitSearchQuery(next);
+    }, 120);
+  }
+
   function setSearchQuery(next: string) {
     setInputValue(next);
-    const p = new URLSearchParams(params);
-    p.delete('similar');
-    if (next.trim()) {
-      p.set('q', next);
-      p.delete('tab');
-    } else {
-      p.delete('q');
-    }
-    setParams(p, { replace: true });
+    commitSearchQuery(next);
   }
 
   function openSimilarToArtist(artistName: string) {
+    cancelPendingSearch();
+    minSyncIdRef.current = ++syncSeqRef.current;
     const p = new URLSearchParams();
     p.set('similar', artistName);
     setParams(p);
   }
 
   function clearSearch() {
+    cancelPendingSearch();
+    minSyncIdRef.current = ++syncSeqRef.current;
     setInputValue('');
     setParams({}, { replace: true });
   }
@@ -257,7 +312,13 @@ export function ExplorePage() {
             placeholder="Search by mood, subject, or artist (e.g. dark floral, stormy sea, Hammershoi)..."
             aria-label="Search paintings and artists"
             value={inputValue}
-            onChange={e => setSearchQuery(e.target.value)}
+            onChange={e => handleSearchInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitSearchQuery(inputValue);
+              }
+            }}
           />
           {(inputValue || similarArtist) && (
             <button className="search-box__clear" type="button" aria-label="Clear search" onClick={clearSearch}>
@@ -274,6 +335,9 @@ export function ExplorePage() {
                   type="button"
                   className={`pill${tab === 'wall' ? ' is-active' : ''}`}
                   onClick={() => {
+                    cancelPendingSearch();
+                    minSyncIdRef.current = ++syncSeqRef.current;
+                    setInputValue('');
                     if (tab === 'wall') refreshWall();
                     else setParams({});
                   }}
@@ -283,7 +347,12 @@ export function ExplorePage() {
                 <button
                   type="button"
                   className={`pill${tab === 'boards' ? ' is-active' : ''}`}
-                  onClick={() => setParams({ tab: 'boards' })}
+                  onClick={() => {
+                    cancelPendingSearch();
+                    minSyncIdRef.current = ++syncSeqRef.current;
+                    setInputValue('');
+                    setParams({ tab: 'boards' });
+                  }}
                 >
                   Curated boards
                 </button>

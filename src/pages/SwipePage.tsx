@@ -43,6 +43,8 @@ export function SwipePage() {
   const dragAxisRef = useRef<'x' | 'y' | null>(null);
   const didDragRef = useRef(false);
   const flyTimerRef = useRef<number | null>(null);
+  const undoBusyRef = useRef(false);
+  const resetBusyRef = useRef(false);
 
   const yesRows = useMemo(
     () => (state?.swipeYes ?? []).map(f => byFile.get(f)?.row).filter((r): r is number => r !== undefined),
@@ -127,16 +129,27 @@ export function SwipePage() {
 
   const decide = useCallback(
     (liked: boolean) => {
-      if (!currentPainting || !scorer || flyDir !== 0) return;
+      if (!currentPainting || !scorer || flyDir !== 0 || undoBusyRef.current || resetBusyRef.current) return;
       const file = currentPainting.file;
       const row = currentPainting.row;
       const nextYesCount = yesRows.length + (liked ? 1 : 0);
+      const hitRoundGoal = liked && nextYesCount >= roundGoal;
       const queuedNext = nextRow;
 
       clearFlyTimer();
       setFlyDir(liked ? 1 : -1);
       setHistory(prev => [...prev, { file, row, liked }]);
-      void recordSwipe(file, liked);
+      void recordSwipe(file, liked).then(ok => {
+        if (ok) return;
+        setHistory(prev => prev.filter(h => h.file !== file));
+        if (hitRoundGoal) {
+          clearFlyTimer();
+          setFlyDir(0);
+          setDragX(0);
+          setMode('play');
+          setCurrentRow(row);
+        }
+      });
 
       flyTimerRef.current = window.setTimeout(() => {
         flyTimerRef.current = null;
@@ -145,7 +158,7 @@ export function SwipePage() {
         const nextExclude = new Set(excludeSet);
         nextExclude.add(row);
         // Auto-finish at the end of EVERY round (Round 1, Round 2, Round 3, ...).
-        if (liked && nextYesCount >= roundGoal) {
+        if (hitRoundGoal) {
           setCurrentRow(-1);
           setNextRow(-1);
           setMode('results');
@@ -165,16 +178,23 @@ export function SwipePage() {
     [currentPainting, scorer, flyDir, yesRows.length, roundGoal, recordSwipe, excludeSet, nextRow, clearFlyTimer]
   );
 
-  const undo = useCallback(() => {
+  const undo = useCallback(async () => {
+    if (undoBusyRef.current || resetBusyRef.current) return;
     const last = history[history.length - 1];
     if (!last) return;
+    undoBusyRef.current = true;
     clearFlyTimer();
     setFlyDir(0);
     setDragX(0);
-    setHistory(prev => prev.slice(0, -1));
-    void undoSwipe(last.file);
-    setCurrentRow(last.row);
-    setMode('play');
+    try {
+      const ok = await undoSwipe(last.file);
+      if (!ok) return;
+      setHistory(prev => prev.filter(h => h.file !== last.file));
+      setCurrentRow(last.row);
+      setMode('play');
+    } finally {
+      undoBusyRef.current = false;
+    }
   }, [history, undoSwipe, clearFlyTimer]);
 
   useEffect(() => {
@@ -199,7 +219,7 @@ export function SwipePage() {
         decide(false);
       } else if (e.key === 'Backspace') {
         e.preventDefault();
-        undo();
+        void undo();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -221,17 +241,25 @@ export function SwipePage() {
     [rankedRows, shownCount, paintings]
   );
 
-  async function handleStartOver() {
-    clearFlyTimer();
-    setFlyDir(0);
-    setDragX(0);
-    await resetSwipes();
-    setHistory([]);
-    setRoundStartLikes(0);
-    setCurrentRow(-1);
-    setNextRow(-1);
-    setShownCount(36);
-    setMode('play');
+  async function handleStartOver(): Promise<boolean> {
+    if (resetBusyRef.current) return false;
+    resetBusyRef.current = true;
+    try {
+      const ok = await resetSwipes();
+      if (!ok) return false;
+      clearFlyTimer();
+      setFlyDir(0);
+      setDragX(0);
+      setHistory([]);
+      setRoundStartLikes(0);
+      setCurrentRow(-1);
+      setNextRow(-1);
+      setShownCount(36);
+      setMode('play');
+      return true;
+    } finally {
+      resetBusyRef.current = false;
+    }
   }
 
   function startNextRound() {
@@ -254,7 +282,7 @@ export function SwipePage() {
           nextRoundNumber={completedRounds + 1}
           roundSize={ROUND_SIZE}
           onRateMore={startNextRound}
-          onStartOver={() => void handleStartOver()}
+          onStartOver={handleStartOver}
         />
 
         <h2 className="section-heading">Suggested for you</h2>
@@ -452,7 +480,7 @@ export function SwipePage() {
                 className="text-link"
                 type="button"
                 disabled={history.length === 0}
-                onClick={undo}
+                onClick={() => void undo()}
                 style={{ opacity: history.length === 0 ? 0.35 : 1 }}
               >
                 <RotateCcw size={13} /> Undo

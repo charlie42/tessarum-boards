@@ -13,6 +13,8 @@ export function BoardMenu({ file, anchorRect, onClose }: BoardMenuProps) {
   const { state, toggleOnBoard, createBoard, unsavePainting } = useApp();
   const [filter, setFilter] = useState('');
   const [creating, setCreating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [newName, setNewName] = useState('');
   const menuRef = useRef<HTMLDivElement | null>(null);
   const width = Math.min(310, Math.max(240, window.innerWidth - 20));
@@ -55,11 +57,21 @@ export function BoardMenu({ file, anchorRect, onClose }: BoardMenuProps) {
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current) return;
     const trimmed = newName.trim();
     if (!trimmed) return;
-    await createBoard(trimmed, file);
-    setNewName('');
-    setCreating(false);
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const created = await createBoard(trimmed, file);
+      if (created) {
+        setNewName('');
+        setCreating(false);
+      }
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   }
 
   return createPortal(
@@ -120,8 +132,8 @@ export function BoardMenu({ file, anchorRect, onClose }: BoardMenuProps) {
               onChange={e => setNewName(e.target.value)}
               autoFocus
             />
-            <button className="btn btn--sm" type="submit">
-              Create
+            <button className="btn btn--sm" type="submit" disabled={submitting}>
+              {submitting ? 'Creating...' : 'Create'}
             </button>
           </form>
         ) : (

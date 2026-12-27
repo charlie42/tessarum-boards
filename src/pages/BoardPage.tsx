@@ -30,7 +30,9 @@ export function BoardPage({ kind }: BoardPageProps) {
   const [sharedData, setSharedData] = useState<SharedBoardView | null>(null);
   const [curatedData, setCuratedData] = useState<CuratedBoardDetail | null>(null);
   const [notFound, setNotFound] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteBusyRef = useRef(false);
+  const [deleted, setDeleted] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -48,7 +50,9 @@ export function BoardPage({ kind }: BoardPageProps) {
   useEffect(() => {
     let alive = true;
     setNotFound(false);
-    setDeleting(false);
+    deleteBusyRef.current = false;
+    setDeleteBusy(false);
+    setDeleted(false);
     setSharedData(null);
     setCuratedData(null);
     setShareOpen(false);
@@ -150,7 +154,7 @@ export function BoardPage({ kind }: BoardPageProps) {
     loadMoreIdeas();
   }, [taste, boardKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (deleting) return null;
+  if (deleted) return null;
 
   if (notFound || (kind === 'own' && state && !ownBoard)) {
     return (
@@ -264,17 +268,31 @@ export function BoardPage({ kind }: BoardPageProps) {
             <button
               className="text-link"
               type="button"
+              disabled={deleteBusy}
               onClick={async () => {
+                if (deleteBusyRef.current) return;
                 if (!confirmDelete) {
                   setConfirmDelete(true);
                   return;
                 }
-                setDeleting(true);
-                await deleteBoard(ownBoard.id);
-                navigate('/boards/saved', { replace: true });
+                deleteBusyRef.current = true;
+                setDeleteBusy(true);
+                const ok = await deleteBoard(ownBoard.id);
+                if (ok) {
+                  setDeleted(true);
+                  navigate('/boards/saved', { replace: true });
+                } else {
+                  deleteBusyRef.current = false;
+                  setDeleteBusy(false);
+                  setConfirmDelete(false);
+                }
               }}
             >
-              {confirmDelete ? 'Click again to delete (paintings stay saved)' : 'Delete board'}
+              {deleteBusy
+                ? 'Deleting...'
+                : confirmDelete
+                  ? 'Click again to delete (paintings stay saved)'
+                  : 'Delete board'}
             </button>
           </div>
         )}
