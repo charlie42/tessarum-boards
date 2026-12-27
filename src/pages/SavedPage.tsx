@@ -189,7 +189,7 @@ export function SavedPage() {
           <button
             className="btn btn--ghost btn--sm"
             type="submit"
-            disabled={creatingBoard}
+            disabled={creatingBoard || !newBoardName.trim()}
             style={{ alignSelf: 'flex-start' }}
           >
             {creatingBoard ? 'Creating...' : 'Create'}
@@ -199,18 +199,22 @@ export function SavedPage() {
 
       <h2 className="section-heading">Saved paintings</h2>
 
-      <div className="explore-strip" style={{ marginTop: 0, marginBottom: 22 }}>
-        <div className="strip-pills">
+      <div className="explore-strip">
+        <div className="explore-tabs" role="tablist">
           <button
             type="button"
-            className={`pill${filter === 'all' ? ' is-active' : ''}`}
+            role="tab"
+            aria-selected={filter === 'all'}
+            className={`explore-tab${filter === 'all' ? ' is-active' : ''}`}
             onClick={() => setFilter('all')}
           >
             All saved ({totalSaved})
           </button>
           <button
             type="button"
-            className={`pill${filter === 'unorganized' ? ' is-active' : ''}`}
+            role="tab"
+            aria-selected={filter === 'unorganized'}
+            className={`explore-tab${filter === 'unorganized' ? ' is-active' : ''}`}
             onClick={() => setFilter('unorganized')}
           >
             Not on a board ({unorganizedCount})

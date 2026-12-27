@@ -1,4 +1,4 @@
-import { Bookmark, Check, RotateCcw, ZoomIn } from 'lucide-react';
+import { ArrowUpRight, Bookmark, Check, RotateCcw, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MasonryWall, type WallEntry } from '../components/MasonryWall';
 import { PaintingCard } from '../components/PaintingCard';
@@ -450,12 +450,13 @@ export function SwipePage() {
                       {byline ? ' · ' : ''}
                       <a
                         className="text-link"
-                        style={{ fontSize: 13.5 }}
+                        style={{ fontSize: 13 }}
                         href={museumHref(currentPainting.page)}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        {shortSource(currentPainting.museum, currentPainting.page)} ↗
+                        {shortSource(currentPainting.museum, currentPainting.page)}
+                        <ArrowUpRight size={12} />
                       </a>
                     </div>
                   </div>

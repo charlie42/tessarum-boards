@@ -47,7 +47,7 @@ export function AuthModal({ onClose }: { onClose: () => void }) {
           <h2 id="auth-modal-title" className="modal__title">
             {mode === 'signin' ? 'Sign in' : 'Create account'}
           </h2>
-          <button className="text-link" type="button" aria-label="Close" onClick={onClose}>
+          <button className="header__icon-btn" type="button" aria-label="Close" onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -127,14 +127,28 @@ export function AuthModal({ onClose }: { onClose: () => void }) {
             {mode === 'signin' ? (
               <>
                 New here?{' '}
-                <button className="text-link" type="button" onClick={() => setMode('signup')}>
+                <button
+                  className="text-link"
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setMode('signup');
+                  }}
+                >
                   Create an account
                 </button>
               </>
             ) : (
               <>
                 Already have an account?{' '}
-                <button className="text-link" type="button" onClick={() => setMode('signin')}>
+                <button
+                  className="text-link"
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setMode('signin');
+                  }}
+                >
                   Sign in
                 </button>
               </>

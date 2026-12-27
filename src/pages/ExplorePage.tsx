@@ -8,7 +8,7 @@ import { api } from '../lib/api';
 import { buildSwipeScorer } from '../lib/taste';
 import type { CuratedBoardSummary, PublicBoardSummary } from '../lib/types';
 
-const BATCH = 16;
+const BATCH = 20;
 
 export function ExplorePage() {
   const {
@@ -296,20 +296,19 @@ export function ExplorePage() {
   }
 
   const swipeLikes = state?.swipeYes.length ?? 0;
-  const savedCount = Object.keys(state?.saved ?? {}).length;
   const isSearching = Boolean(query.trim() || similarArtist);
   const hasVisualReady = visualRows.length > 0 && visualForQuery === query.trim();
   const textCount = textResult?.rows.length ?? 0;
 
   return (
-    <main className="main">
+    <main className="main main--explore">
       <div className="explore-top">
         <div className="search-box">
-          <Search className="search-box__icon" size={18} />
+          <Search className="search-box__icon" size={16} />
           <input
             className="search-box__input"
             type="search"
-            placeholder="Search by mood, subject, or artist (e.g. dark floral, stormy sea, Hammershoi)..."
+            placeholder="Search by mood, subject, or artist..."
             aria-label="Search paintings and artists"
             value={inputValue}
             onChange={e => handleSearchInput(e.target.value)}
@@ -322,59 +321,57 @@ export function ExplorePage() {
           />
           {(inputValue || similarArtist) && (
             <button className="search-box__clear" type="button" aria-label="Clear search" onClick={clearSearch}>
-              <X size={17} />
+              <X size={16} />
             </button>
           )}
         </div>
 
         {!isSearching ? (
-          <>
-            <div className="explore-strip">
-              <div className="strip-pills">
-                <button
-                  type="button"
-                  className={`pill${tab === 'wall' ? ' is-active' : ''}`}
-                  onClick={() => {
-                    cancelPendingSearch();
-                    minSyncIdRef.current = ++syncSeqRef.current;
-                    setInputValue('');
-                    if (tab === 'wall') refreshWall();
-                    else setParams({});
-                  }}
-                >
-                  For you
-                </button>
-                <button
-                  type="button"
-                  className={`pill${tab === 'boards' ? ' is-active' : ''}`}
-                  onClick={() => {
-                    cancelPendingSearch();
-                    minSyncIdRef.current = ++syncSeqRef.current;
-                    setInputValue('');
-                    setParams({ tab: 'boards' });
-                  }}
-                >
-                  Curated boards
-                </button>
-              </div>
-
-              <Link className="text-link" to="/boards/swipe">
-                {swipeLikes >= 10 ? 'Refine in Taste test' : 'Take 1-min taste test'} <ArrowRight size={14} />
-              </Link>
+          <div className="explore-bar">
+            <div className="explore-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'wall'}
+                className={`explore-tab${tab === 'wall' ? ' is-active' : ''}`}
+                onClick={() => {
+                  cancelPendingSearch();
+                  minSyncIdRef.current = ++syncSeqRef.current;
+                  setInputValue('');
+                  if (tab === 'wall') refreshWall();
+                  else setParams({});
+                }}
+              >
+                For you
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'boards'}
+                className={`explore-tab${tab === 'boards' ? ' is-active' : ''}`}
+                onClick={() => {
+                  cancelPendingSearch();
+                  minSyncIdRef.current = ++syncSeqRef.current;
+                  setInputValue('');
+                  setParams({ tab: 'boards' });
+                }}
+              >
+                Curated boards
+              </button>
             </div>
 
-            {tab === 'wall' && (
-              <p className="muted" style={{ margin: '12px 0 0', fontSize: 13.5 }}>
-                {swipeLikes >= 10 && savedCount > 0
-                  ? `Wall tuned from your Taste test (${swipeLikes} likes) and ${savedCount} saved ${savedCount === 1 ? 'painting' : 'paintings'}.`
-                  : swipeLikes >= 10
-                    ? `Wall tuned from your Taste test (${swipeLikes} likes). Saving paintings here shapes it further.`
-                    : savedCount > 0
-                      ? `Wall tuned from your ${savedCount} saved ${savedCount === 1 ? 'painting' : 'paintings'}. Take the Taste test for faster calibration.`
-                      : 'Showing a mix from the collection. Save paintings you like, or take the Taste test to tune this wall.'}
-              </p>
-            )}
-          </>
+            <div className="explore-bar__right">
+              {tab === 'wall' && (
+                <>
+                  <span className="explore-bar__note">Adapts as you save</span>
+                  <span className="explore-bar__sep" aria-hidden="true">·</span>
+                </>
+              )}
+              <Link className="explore-taste-link" to="/boards/swipe">
+                {swipeLikes >= 10 ? 'Refine in taste test' : '1-min taste test'} <ArrowRight size={14} />
+              </Link>
+            </div>
+          </div>
         ) : (
           textResult &&
           textResult.artists.length > 0 && (
@@ -435,7 +432,7 @@ export function ExplorePage() {
                     : `${searchEntries.length}${searchEntries.length >= 160 ? '+' : ''} artist & title matches for “${query.trim()}”`}
             </span>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               {hasVisualReady && textCount > 0 && (
                 <>
                   <button
@@ -467,10 +464,7 @@ export function ExplorePage() {
           )}
         </>
       ) : tab === 'boards' ? (
-        <section>
-          <p className="section-heading" style={{ marginTop: 0, borderTop: 0, paddingTop: 0 }}>
-            Curated starter boards
-          </p>
+        <section className="curated-section">
           <div className="board-grid">
             {curated.map(board => (
               <Link key={board.slug} className="board-card" to={`/boards/curated/${board.slug}`}>

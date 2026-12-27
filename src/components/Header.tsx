@@ -47,7 +47,7 @@ export function Header() {
               <span>{state?.handle ? `@${state.handle}` : user.name || 'Account'}</span>
             </Link>
             <button
-              className="text-link"
+              className="header__icon-btn"
               type="button"
               disabled={signingOut}
               onClick={async () => {
@@ -62,8 +62,9 @@ export function Header() {
                 }
               }}
               title="Sign out"
+              aria-label="Sign out"
             >
-              <LogOut size={13} />
+              <LogOut size={14} />
             </button>
           </>
         ) : (

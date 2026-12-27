@@ -27,6 +27,7 @@ export function PaintingCard({
   const { state, lives, boardsContaining, savePainting, addToBoard } = useApp();
   const [loaded, setLoaded] = useState(false);
   const [menuRect, setMenuRect] = useState<DOMRect | null>(null);
+  const [cheerKey, setCheerKey] = useState(0);
   const cardRef = useRef<HTMLElement | null>(null);
   const interactedRef = useRef(false);
 
@@ -59,17 +60,23 @@ export function PaintingCard({
   const at = formatWhen(painting.artist, painting.date, lives);
   const byline = formatByline(painting.artist, at);
 
+  function triggerCheer() {
+    setCheerKey(k => k + 1);
+  }
+
   function handleActionClick(e: React.MouseEvent<HTMLButtonElement>) {
     e.preventDefault();
     e.stopPropagation();
     interactedRef.current = true;
 
     if (mode === 'idea' && targetBoardId && !onTarget) {
+      triggerCheer();
       void addToBoard(targetBoardId, painting.file);
       return;
     }
 
     if (!isSaved) {
+      triggerCheer();
       void savePainting(painting.file);
       return;
     }
@@ -100,76 +107,103 @@ export function PaintingCard({
   return (
     <figure
       ref={cardRef}
-      className={`pin${loaded ? ' is-loaded' : ''}${menuRect ? ' is-menu-open' : ''}`}
+      className={`pin${loaded ? ' is-loaded' : ''}${menuRect ? ' is-menu-open' : ''}${savedLook ? ' is-saved-card' : ''}`}
     >
-      <div className="pin__frame">
+      <div className="pin__mat">
+        <div className="pin__frame">
+          <Link
+            className="pin__link"
+            to={`/p/${encodeURIComponent(painting.file)}`}
+            onClick={() => {
+              interactedRef.current = true;
+            }}
+          >
+            <img
+              className="pin__img"
+              src={`/images/swipe-wall/${painting.file}`}
+              alt={painting.title}
+              width={painting.width}
+              height={painting.height}
+              loading="lazy"
+              onLoad={() => setLoaded(true)}
+              onError={() => setLoaded(true)}
+            />
+          </Link>
+
+          <div className="pin__overlay-top">
+            <div className="pin__action-wrap">
+              {cheerKey > 0 && (
+                <span key={cheerKey} className="float-mark" aria-hidden="true">
+                  <span className="float-mark__body">
+                    <svg viewBox="0 0 24 24">
+                      <path
+                        d="M12 20.5s-7.5-4.7-9.6-9.1C.8 8 2.6 4.5 6.2 4.5c2.1 0 3.7 1.1 5.8 3.2 2.1-2.1 3.7-3.2 5.8-3.2 3.6 0 5.4 3.5 3.8 6.9-2.1 4.4-9.6 9.1-9.6 9.1Z"
+                        fill="rgba(237, 234, 227, 0.32)"
+                        stroke="rgba(237, 234, 227, 0.92)"
+                        strokeWidth="1.4"
+                      />
+                    </svg>
+                  </span>
+                </span>
+              )}
+              <button
+                type="button"
+                className={`pin__action${savedLook ? ' is-saved' : ''}${cheerKey > 0 && savedLook ? ' is-cheer' : ''}`}
+                onClick={handleActionClick}
+                aria-expanded={Boolean(menuRect)}
+              >
+                {mode === 'idea' && !onTarget && <Plus size={12} />}
+                {savedLook && <Check size={12} />}
+                <span className="pin__action-label">{buttonLabel}</span>
+                {showChevron && <ChevronDown size={12} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="pin__overlay-bottom">
+            <a
+              className="pin__source-badge"
+              href={museumHref(painting.page)}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={whereIs(painting.museum, painting.page)}
+              onClick={e => {
+                e.stopPropagation();
+                interactedRef.current = true;
+              }}
+            >
+              <span className="pin__source-label">{shortSource(painting.museum, painting.page)}</span>
+            </a>
+            {corner && onCorner && (
+              <button
+                type="button"
+                className="pin__corner"
+                aria-label={corner === 'less' ? 'Less like this' : 'Remove from board'}
+                title={corner === 'less' ? 'Less like this' : 'Remove from board'}
+                onClick={e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  interactedRef.current = true;
+                  onCorner();
+                }}
+              >
+                {corner === 'less' ? <X size={13} /> : <Minus size={13} />}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <figcaption className="pin__caption" title={[painting.title, byline].filter(Boolean).join(', ')}>
         <Link
-          className="pin__link"
+          className="pin__title"
           to={`/p/${encodeURIComponent(painting.file)}`}
           onClick={() => {
             interactedRef.current = true;
           }}
         >
-          <img
-            className="pin__img"
-            src={`/images/swipe-wall/${painting.file}`}
-            alt={painting.title}
-            width={painting.width}
-            height={painting.height}
-            loading="lazy"
-            onLoad={() => setLoaded(true)}
-            onError={() => setLoaded(true)}
-          />
+          {painting.title}
         </Link>
-
-        <div className="pin__overlay-top">
-          <button
-            type="button"
-            className={`pin__action${savedLook ? ' is-saved' : ''}`}
-            onClick={handleActionClick}
-            aria-expanded={Boolean(menuRect)}
-          >
-            {mode === 'idea' && !onTarget && <Plus size={12} />}
-            {savedLook && <Check size={12} />}
-            <span className="pin__action-label">{buttonLabel}</span>
-            {showChevron && <ChevronDown size={12} />}
-          </button>
-        </div>
-
-        <div className="pin__overlay-bottom">
-          <a
-            className="pin__source-badge"
-            href={museumHref(painting.page)}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={whereIs(painting.museum, painting.page)}
-            onClick={() => {
-              interactedRef.current = true;
-            }}
-          >
-            {shortSource(painting.museum, painting.page)} ↗
-          </a>
-          {corner && onCorner && (
-            <button
-              type="button"
-              className="pin__corner"
-              aria-label={corner === 'less' ? 'Less like this' : 'Remove from board'}
-              title={corner === 'less' ? 'Less like this' : 'Remove from board'}
-              onClick={e => {
-                e.preventDefault();
-                e.stopPropagation();
-                interactedRef.current = true;
-                onCorner();
-              }}
-            >
-              {corner === 'less' ? <X size={14} /> : <Minus size={14} />}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <figcaption className="pin__caption" title={[painting.title, byline].filter(Boolean).join(', ')}>
-        <span className="pin__title">{painting.title}</span>
         <span className="pin__meta">{byline || '\u00a0'}</span>
       </figcaption>
 

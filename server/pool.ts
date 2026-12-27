@@ -44,46 +44,84 @@ const CURATED_SPECS: {
   match: (p: PaintingMeta) => boolean;
 }[] = [
   {
-    slug: 'quiet-interiors',
-    name: 'Quiet Interiors',
-    subtitle: 'Vilhelm Hammershøi, Carl Holsøe, Peter Ilsted & sunlit rooms',
+    slug: 'northern-romanticism',
+    name: 'Northern Romanticism',
+    subtitle: 'Caspar David Friedrich, Harald Sohlberg & misty northern skies',
     match: p =>
-      /\b(interi[oø]r|drawing room|living room|parlou?r|sitting room|bedroom|bedchamber|attic room|reading room|dining room|music room|dagligstuen|stue|boereninterieur|binnenhuis)\b/i.test(
-        p.title
-      ) &&
-      !/\b(church|cathedral|chapel|capella|kerk|saint peter|st\.?\s*peter|basilica|pantheon|colosseum|synagogue|temple|mosque|abbey|cloister|crypt|forest|wood|barn|stable|tavern|inn|banquet|feast|party|merry|company|brothel|guardroom|prison|cellar|market|shop|factory|theatre|opera|palace hall|throne|coronation|battle|crowd|view from|portrait|tric-trac|nude)\b/i.test(
+      /caspar david friedrich|carl gustav carus|johan christian dahl|harald sohlberg|ernst ferdinand oehme|peder balke/i.test(
+        p.artist
+      )
+  },
+  {
+    slug: 'east-asian-works',
+    name: 'East Asian Ink & Woodblocks',
+    subtitle: 'Utagawa Hiroshige, Edo screens, and Ming & Qing paintings',
+    match: p =>
+      /\b(japan|china|ming|qing|edo|kamakura|hiroshige|hokusai|utagawa|suzhou)\b/i.test(`${p.artist} ${p.title}`)
+  },
+  {
+    slug: 'quiet-interiors',
+    name: 'Quiet Interiors & Architecture',
+    subtitle: 'Vilhelm Hammershøi, Emanuel de Witte & still stone rooms',
+    match: p =>
+      (/emanuel de witte|carl holsøe|peter ilsted/i.test(p.artist) ||
+        /\b(interi[oø]r|drawing room|parlou?r|sitting room|bedroom|pantheon|cathedral|kathedrale|church|kirke|christianshavn|christiansborg|sternenhalle|hall of stars)\b/i.test(
+          p.title
+        )) &&
+      !/\b(landscape with|forest interior|waldinneres|winterlandschaft|dom im winter|tavern|inn|banquet|feast|party|merry|company|brothel|guardroom|prison|cellar|market|shop|factory|theatre|opera|battle|crowd|stable|barn|portrait|tric-trac|nude)\b/i.test(
         p.title
       )
   },
   {
-    slug: 'northern-romanticism',
-    name: 'Northern Romanticism',
-    subtitle: 'Caspar David Friedrich, Carl Gustav Carus & Johan Christian Dahl',
-    match: p => /caspar david friedrich|carl gustav carus|johan christian dahl/i.test(p.artist)
+    slug: 'still-life-and-florals',
+    name: 'Still Life & Florals',
+    subtitle: 'Willem Kalf, Jan van Huysum, Otto Didrik Ottesen & Chardin',
+    match: p =>
+      /willem kalf|jan van huysum|otto didrik ottesen|abraham van beyeren|william michael harnett|rachel ruysch|chardin|simon verelst/i.test(
+        p.artist
+      ) ||
+      (/\b(still life|bouquet|flowers|blomster|fruit|vase)\b/i.test(p.title) &&
+        !/\b(japan|china|ming|qing)\b/i.test(p.artist))
   },
   {
     slug: 'nocturnes-and-moonlight',
     name: 'Nocturnes & Moonlight',
-    subtitle: 'Night skies, moonlit coasts, and candlelit scenes',
-    match: p => /\b(moonlight|moonlit|nocturne|night|twilight|dusk|evening sky)\b/i.test(p.title)
+    subtitle: 'Moonlit coasts, night rain, and nocturnal skies',
+    match: p =>
+      /\b(moonlight|moonlit|maanlicht|mondschein|nocturne|night|natt|vinternatt|twilight|dusk|evening|midnight|candle|sternenhalle|nacht)\b/i.test(
+        p.title
+      )
   },
   {
     slug: 'storms-at-sea',
-    name: 'Storms at Sea',
-    subtitle: 'Sailing ships, rough waters, and Dutch marine painting',
-    match: p => /\b(storm|tempest|rough sea|shipwreck|gale|squall|sea with|waves)\b/i.test(p.title)
+    name: 'Seas & Storms',
+    subtitle: 'Ivan Aivazovsky, Théodore Gudin & open water',
+    match: p =>
+      /aivazovsky|gudin|fitz henry lane|van de velde/i.test(p.artist) ||
+      /\b(sea|ocean|wave|waves|vagues|ship|segelschiff|coast|kust|harbour|harbor|baltic|marine|vessel|shipwreck|tempest)\b/i.test(
+        p.title
+      )
   },
   {
     slug: 'winter-light',
     name: 'Winter Light',
-    subtitle: 'Snowy villages, frozen rivers, and skaters',
-    match: p => /\b(winter|snow|frozen|ice|skater|skating)\b/i.test(p.title)
+    subtitle: 'Snowy landscapes, frost, and winter cathedrals',
+    match: p => /\b(winter|winterlandschaft|vinternatt|snow|schnee|neige|frozen|ice|frost)\b/i.test(p.title)
   },
   {
-    slug: 'danish-golden-age',
-    name: 'Danish Golden Age',
-    subtitle: 'Christen Købke, C.W. Eckersberg & SMK Copenhagen',
-    match: p => /christen købke|eckersberg|constantin hansen|jørgen roed|martin rørbye/i.test(p.artist)
+    slug: 'natural-history',
+    name: 'Natural History Plates',
+    subtitle: 'John James Audubon, Maria Sibylla Merian & Ernst Haeckel',
+    match: p => /audubon|merian|haeckel/i.test(p.artist)
+  },
+  {
+    slug: 'luminous-landscapes',
+    name: 'Luminous Landscapes',
+    subtitle: 'Claude Lorrain, Richard Wilson, Albert Bierstadt & Gustave Courbet',
+    match: p =>
+      /claude lorrain|richard wilson|jean-victor bertin|albert bierstadt|thomas cole|gustave courbet|frederic edwin church/i.test(
+        p.artist
+      )
   }
 ];
 
@@ -132,16 +170,23 @@ export class PaintingPool {
   }
 
   private buildCurated(list: PaintingMeta[]): CuratedBoard[] {
-    return CURATED_SPECS.map(spec => {
-      const matched = list.filter(spec.match).slice(0, 36).map(p => p.file);
-      return {
-        slug: spec.slug,
-        name: spec.name,
-        subtitle: spec.subtitle,
-        files: matched,
-        covers: matched.slice(0, 3)
-      };
-    }).filter(board => board.files.length >= 6);
+    const buildFrom = (source: PaintingMeta[]) =>
+      CURATED_SPECS.map(spec => {
+        const matched = source.filter(spec.match).slice(0, 36).map(p => p.file);
+        return {
+          slug: spec.slug,
+          name: spec.name,
+          subtitle: spec.subtitle,
+          files: matched,
+          covers: matched.slice(0, 3)
+        };
+      }).filter(board => board.files.length >= 6);
+
+    // Strictly use hand-picked Tessarum collection works (`ts-*`) when they yield boards;
+    // fall back to full list only for synthetic/sample datasets without enough `ts-*` works.
+    const tessarumWorks = list.filter(p => p.file.startsWith('ts-'));
+    const fromTessarum = tessarumWorks.length > 0 ? buildFrom(tessarumWorks) : [];
+    return fromTessarum.length > 0 ? fromTessarum : buildFrom(list);
   }
 
   has(file: string): boolean {

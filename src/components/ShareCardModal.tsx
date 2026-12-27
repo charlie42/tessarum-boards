@@ -131,7 +131,7 @@ export function ShareCardModal({ profile, palette, onClose }: ShareCardModalProp
       <div className="modal modal--share" onClick={e => e.stopPropagation()}>
         <div className="modal__head">
           <h2 className="modal__title">Share your taste card</h2>
-          <button className="text-link" type="button" aria-label="Close" onClick={onClose}>
+          <button className="header__icon-btn" type="button" aria-label="Close" onClick={onClose}>
             <X size={18} />
           </button>
         </div>

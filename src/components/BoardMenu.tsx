@@ -106,6 +106,7 @@ export function BoardMenu({ file, anchorRect, onClose }: BoardMenuProps) {
           ) : (
             boards.map(board => {
               const on = Boolean(board.files[file]);
+              const coverFile = Object.entries(board.files).sort((a, b) => b[1] - a[1])[0]?.[0];
               return (
                 <button
                   key={board.id}
@@ -113,8 +114,11 @@ export function BoardMenu({ file, anchorRect, onClose }: BoardMenuProps) {
                   className={`board-menu__row${on ? ' is-on' : ''}`}
                   onClick={() => void toggleOnBoard(board.id, file)}
                 >
-                  <span className="board-menu__check">{on && <Check size={11} strokeWidth={2.6} />}</span>
+                  <span className="board-menu__cover">
+                    {coverFile && <img src={`/images/swipe-wall/${coverFile}`} alt="" loading="lazy" />}
+                  </span>
                   <span className="board-menu__name">{board.name}</span>
+                  <span className="board-menu__check">{on && <Check size={11} strokeWidth={2.6} />}</span>
                 </button>
               );
             })

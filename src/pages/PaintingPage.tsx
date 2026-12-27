@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, ChevronDown, ExternalLink, ZoomIn } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ExternalLink, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { BoardMenu } from '../components/BoardMenu';
@@ -203,7 +203,7 @@ export function PaintingPage() {
 
           <p style={{ margin: '0 0 8px' }}>
             <a className="text-link" href={pinterestUrl} target="_blank" rel="noopener noreferrer">
-              Save to Pinterest ↗
+              Save to Pinterest <ArrowUpRight size={13} />
             </a>
           </p>
 
