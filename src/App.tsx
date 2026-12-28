@@ -6,6 +6,7 @@ import { BoardPage } from './pages/BoardPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { PaintingPage } from './pages/PaintingPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SavedPage } from './pages/SavedPage';
 import { SwipePage } from './pages/SwipePage';
 import { TasteCardPage } from './pages/TasteCardPage';
@@ -39,6 +40,7 @@ function AppRoutes() {
       <Route path="/boards/board/:id" element={<BoardPage kind="own" />} />
       <Route path="/boards/curated/:slug" element={<BoardPage kind="curated" />} />
       <Route path="/boards/about" element={<AboutPage />} />
+      <Route path="/boards/reset-password" element={<ResetPasswordPage />} />
       <Route path="/b/:code" element={<BoardPage kind="shared" />} />
       <Route path="/t/:code" element={<TasteCardPage />} />
       <Route path="/p/:file" element={<PaintingPage />} />

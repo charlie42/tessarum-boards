@@ -54,6 +54,22 @@ export function AboutPage() {
         share link you can send to anyone. Sign in with Google or an email and password whenever you want your boards
         synced across devices or to claim a public curator profile. We run no third-party analytics or ad trackers.
       </p>
+
+      <h2>Open source &amp; contact</h2>
+      <p>
+        Tessarum Boards is open source under the MIT licence. You can read the code or run your own copy from{' '}
+        <a href="https://github.com/charlie42/tessarum-boards" target="_blank" rel="noopener noreferrer">
+          the GitHub repository
+        </a>
+        .
+      </p>
+      <p>
+        If something looks wrong,{' '}
+        <a href="https://github.com/charlie42/tessarum-boards/issues" target="_blank" rel="noopener noreferrer">
+          report a bug
+        </a>{' '}
+        on GitHub or write to <a href="mailto:hello@tessarum.com">hello@tessarum.com</a>.
+      </p>
     </main>
   );
 }

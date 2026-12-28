@@ -342,6 +342,9 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
     expect(maskPath('/boards/board/deadbeef1234')).toBe('/boards/board/:id');
     expect(maskPath('/boards/api/boards/deadbeef1234/share')).toBe('/boards/api/boards/:id/share');
     expect(maskPath('/boards/api/og/board/AbCdEf123456.jpg')).toBe('/boards/api/og/board/:code');
+    expect(maskPath('/boards/api/auth/reset-password/super-secret-token-12345?callbackURL=/boards/reset-password')).toBe(
+      '/boards/api/auth/reset-password/:token'
+    );
     expect(maskPath('/boards/api/search/visual?q=dark+floral')).toBe('/boards/api/search/visual');
   });
 
@@ -393,13 +396,100 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
     expect(aboutHtml).toContain('Who is it for?');
     expect(aboutHtml).toContain('book covers, album art, posters');
     expect(aboutHtml).toContain('Frame TV');
+    expect(aboutHtml).toContain('Open source &amp; contact');
+    expect(aboutHtml).toContain('github.com/charlie42/tessarum-boards');
     expect(aboutHtml).toContain('application/ld+json');
+    expect(aboutHtml).toContain(`${API_BASE}/og/site/about.jpg`);
+    expect(aboutHtml).toContain('name="twitter:image"');
 
     const homeRes = await fetch(`${baseUrl}/boards`);
     expect(homeRes.status).toBe(200);
     const homeHtml = await homeRes.text();
     expect(homeHtml).toContain('application/ld+json');
     expect(homeHtml).toContain('DesignApplication');
+    expect(homeHtml).toContain(`${API_BASE}/og/site/boards.jpg`);
+
+    const swipeRes = await fetch(`${baseUrl}/boards/swipe`);
+    expect(swipeRes.status).toBe(200);
+    const swipeHtml = await swipeRes.text();
+    expect(swipeHtml).toContain(`${API_BASE}/og/site/swipe.jpg`);
+
+    for (const kind of ['boards', 'swipe', 'about']) {
+      const ogRes = await fetch(`${baseUrl}${API_BASE}/og/site/${kind}.jpg`);
+      expect(ogRes.status).toBe(200);
+      const meta = await sharp(Buffer.from(await ogRes.arrayBuffer())).metadata();
+      expect(meta.width).toBe(1200);
+      expect(meta.height).toBe(630);
+      expect(meta.format).toBe('jpeg');
+    }
+
+    const badSiteOg = await fetch(`${baseUrl}${API_BASE}/og/site/unknown.jpg`);
+    expect(badSiteOg.status).toBe(404);
+
+    const resetRes = await fetch(`${baseUrl}/boards/reset-password?token=secret-reset-token-999`);
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.headers.get('x-robots-tag')).toBe('noindex');
+    expect(resetRes.headers.get('cache-control')).toBe('no-store');
+    const resetHtml = await resetRes.text();
+    expect(resetHtml).not.toContain('secret-reset-token-999');
+
+    const handRes = await fetch(`${baseUrl}${API_BASE}/note/hand`, { method: 'POST' });
+    expect(handRes.status).toBe(204);
+  });
+
+  it('promotes legacy Upscaler boards cookie to tb_guest and exposes passwordResetEnabled config', async () => {
+    const cfg = (await (await fetch(`${baseUrl}${API_BASE}/config`)).json()) as {
+      googleEnabled: boolean;
+      passwordResetEnabled: boolean;
+    };
+    expect(cfg.passwordResetEnabled).toBe(false);
+
+    const legacyUuid = '11111111-2222-4333-8444-555555555555';
+    appRepo.savePainting(`guest:${legacyUuid}`, sampleFiles[0]);
+    const res = await fetch(`${baseUrl}${API_BASE}/state`, {
+      headers: { Cookie: `boards=${legacyUuid}` }
+    });
+    expect(res.status).toBe(200);
+    const setCookies = res.headers.getSetCookie?.() ?? [];
+    expect(setCookies.some(c => c.startsWith(`tb_guest=${legacyUuid}`))).toBe(true);
+    const body = (await res.json()) as { state: { ownerId: string; saved: Record<string, number> } };
+    expect(body.state.ownerId).toBe(`guest:${legacyUuid}`);
+    expect(body.state.saved[sampleFiles[0]]).toBeTruthy();
+  });
+
+  it('renders a clean OG card for empty boards and profile fallback when only likes are shared', async () => {
+    const guest = new CookieClient();
+    await guest.fetch(`${API_BASE}/saves`, { method: 'POST', body: JSON.stringify({ file: sampleFiles[0] }) });
+    const emptyBoard = (await (
+      await guest.fetch(`${API_BASE}/boards`, { method: 'POST', body: JSON.stringify({ name: 'Empty Room' }) })
+    ).json()) as { board: { id: string } };
+    const shared = (await (
+      await guest.fetch(`${API_BASE}/boards/${emptyBoard.board.id}/share`, {
+        method: 'PATCH',
+        body: JSON.stringify({ shared: true })
+      })
+    ).json()) as { shareCode: string };
+
+    const emptyOg = await fetch(`${baseUrl}${API_BASE}/og/board/${shared.shareCode}.jpg`);
+    expect(emptyOg.status).toBe(200);
+    const emptyMeta = await sharp(Buffer.from(await emptyOg.arrayBuffer())).metadata();
+    expect(emptyMeta.width).toBe(1200);
+    expect(emptyMeta.height).toBe(630);
+
+    // Sign up, claim handle, share likes only (no public boards) -> /u/:handle uses likes share OG image.
+    const likes = (await (
+      await guest.fetch(`${API_BASE}/me/likes-share`, { method: 'PATCH', body: JSON.stringify({ enabled: true }) })
+    ).json()) as { likesShareCode: string };
+    await guest.fetch(`${API_BASE}/auth/sign-up/email`, {
+      method: 'POST',
+      body: JSON.stringify({ email: 'likesonly@example.com', password: 'museum-password-123', name: 'Nora' })
+    });
+    await guest.fetch(`${API_BASE}/me/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify({ handle: 'nora_likes' })
+    });
+    const profHtml = await (await fetch(`${baseUrl}/u/nora_likes`)).text();
+    expect(profHtml).toContain(`${API_BASE}/og/board/${likes.likesShareCode}.jpg`);
   });
 
   it('handles visual search gracefully (and checks floral recall when full CLIP index is loaded)', async () => {

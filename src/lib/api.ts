@@ -32,7 +32,13 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getConfig: () => json<{ googleEnabled: boolean; totalPaintings: number; visualSearch: boolean }>(`${API}/config`),
+  getConfig: () =>
+    json<{
+      googleEnabled: boolean;
+      totalPaintings: number;
+      visualSearch: boolean;
+      passwordResetEnabled?: boolean;
+    }>(`${API}/config`),
   visualSearch: (q: string, limit = 120, signal?: AbortSignal) =>
     json<{ available: boolean; rows: number[] }>(
       `${API}/search/visual?q=${encodeURIComponent(q)}&limit=${limit}`,
@@ -116,6 +122,17 @@ export const api = {
     json(`${API}/auth/sign-in/email`, {
       method: 'POST',
       body: JSON.stringify({ email, password })
+    }),
+  // Always succeeds for a valid address, whether or not an account exists for it.
+  requestPasswordReset: (email: string, redirectTo: string) =>
+    json<{ status: boolean }>(`${API}/auth/request-password-reset`, {
+      method: 'POST',
+      body: JSON.stringify({ email, redirectTo })
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    json<{ status: boolean }>(`${API}/auth/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword, token })
     }),
   signInGoogle: async () => {
     const res = await json<{ url?: string }>(`${API}/auth/sign-in/social`, {

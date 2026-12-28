@@ -214,6 +214,11 @@ export class PaintingPool {
     return this.curated.find(b => b.slug === slug) ?? null;
   }
 
+  sampleFiles(limit = 12): string[] {
+    this.refreshIndex();
+    return this.list.slice(0, limit).map(p => p.file);
+  }
+
   getAbout(file: string): PaintingAbout | null {
     const aboutPath = path.join(this.swipeDir, 'about.json');
     try {

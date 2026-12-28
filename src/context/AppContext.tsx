@@ -43,6 +43,7 @@ interface AppContextValue {
   state: UserState | null;
   user: UserAccount | null;
   googleEnabled: boolean;
+  passwordResetEnabled: boolean;
   modalOpen: boolean;
   fatigueRef: React.MutableRefObject<Map<number, number>>;
   exploreCacheRef: React.MutableRefObject<ExploreWallCache | null>;
@@ -69,6 +70,7 @@ interface AppContextValue {
   showToast: (message: string, onUndo?: () => void) => void;
   openLightbox: (item: LightboxItem) => void;
   openAuthModal: () => void;
+  openPasswordReset: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -85,11 +87,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<UserState | null>(null);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [passwordResetEnabled, setPasswordResetEnabled] = useState(false);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
   const [lightbox, setLightbox] = useState<LightboxItem | null>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModal, setAuthModal] = useState<AuthMode | null>(null);
   const fatigueRef = useRef<Map<number, number>>(new Map());
   const exploreCacheRef = useRef<ExploreWallCache | null>(null);
   const stateRef = useRef<UserState | null>(state);
@@ -127,7 +130,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fetch('/swipe/data/near.bin').then(r => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
           fetch('/swipe/data/lives.json').then(r => (r.ok ? r.json() : {})).catch(() => ({})),
           api.getState(),
-          api.getConfig().catch(() => ({ googleEnabled: false, totalPaintings: 0 }))
+          api
+            .getConfig()
+            .catch(() => ({ googleEnabled: false, totalPaintings: 0, passwordResetEnabled: false }))
         ]);
 
         let [index, bytes] = pair0;
@@ -162,6 +167,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setState(stateRes.state);
         setUser(stateRes.user);
         setGoogleEnabled(cfgRes.googleEnabled);
+        setPasswordResetEnabled(Boolean(cfgRes.passwordResetEnabled));
         setReady(true);
       } catch (err) {
         if (!alive) return;
@@ -171,6 +177,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void boot();
     return () => {
       alive = false;
+    };
+  }, []);
+
+  // Lightweight one-shot human-interaction beacon (no data, no cookies) so server log rollups
+  // can confirm real visits alongside Upscaler's journal-board.
+  useEffect(() => {
+    const AWAY_MS = 30 * 60 * 1000;
+    const EVENTS: (keyof WindowEventMap)[] = ['pointermove', 'pointerdown', 'wheel', 'touchstart', 'keydown'];
+    let hiddenAt = 0;
+
+    const sendHand = () => {
+      try {
+        if (navigator.sendBeacon?.('/boards/api/note/hand')) return;
+      } catch {
+        // Fall back to keepalive fetch
+      }
+      void fetch('/boards/api/note/hand', { method: 'POST', keepalive: true }).catch(() => {});
+    };
+
+    const onInteract = (event: Event) => {
+      if (!event.isTrusted) return;
+      for (const name of EVENTS) window.removeEventListener(name, onInteract, true);
+      sendHand();
+    };
+
+    const arm = () => {
+      for (const name of EVENTS) window.addEventListener(name, onInteract, { capture: true, passive: true });
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > AWAY_MS) arm();
+    };
+
+    arm();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      for (const name of EVENTS) window.removeEventListener(name, onInteract, true);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 
@@ -753,7 +798,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         state,
         user,
         googleEnabled,
-        modalOpen: Boolean(lightbox || authModalOpen),
+        passwordResetEnabled,
+        modalOpen: Boolean(lightbox || authModal),
         fatigueRef,
         exploreCacheRef,
         buildSignals,
@@ -778,7 +824,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         signOut,
         showToast,
         openLightbox: setLightbox,
-        openAuthModal: () => setAuthModalOpen(true)
+        openAuthModal: () => setAuthModal('signin'),
+        openPasswordReset: () => setAuthModal('forgot')
       }}
     >
       {children}
@@ -800,21 +847,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         </div>
       )}
       {lightbox && <LightboxPortal item={lightbox} onClose={() => setLightbox(null)} />}
-      {authModalOpen && <AuthModalPortal onClose={() => setAuthModalOpen(false)} />}
+      {authModal && <AuthModalPortal initialMode={authModal} onClose={() => setAuthModal(null)} />}
     </AppContext.Provider>
   );
 }
 
 // Inline thin wrappers so AppProvider doesn't circularly import page components.
-import { AuthModal } from '../components/AuthModal';
+import { AuthModal, type AuthMode } from '../components/AuthModal';
 import { Lightbox } from '../components/Lightbox';
 
 function LightboxPortal({ item, onClose }: { item: LightboxItem; onClose: () => void }) {
   return <Lightbox item={item} onClose={onClose} />;
 }
 
-function AuthModalPortal({ onClose }: { onClose: () => void }) {
-  return <AuthModal onClose={onClose} />;
+function AuthModalPortal({ initialMode, onClose }: { initialMode: AuthMode; onClose: () => void }) {
+  return <AuthModal initialMode={initialMode} onClose={onClose} />;
 }
 
 export function useApp(): AppContextValue {

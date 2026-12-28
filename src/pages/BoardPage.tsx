@@ -1,6 +1,7 @@
-import { ArrowLeft, Check, Copy, Share2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, Share2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { BoardPosterModal } from '../components/BoardPosterModal';
 import { MasonryWall, type WallEntry } from '../components/MasonryWall';
 import { PaintingCard } from '../components/PaintingCard';
 import { useApp } from '../context/AppContext';
@@ -35,6 +36,8 @@ export function BoardPage({ kind }: BoardPageProps) {
   const [deleted, setDeleted] = useState(false);
 
   const [shareOpen, setShareOpen] = useState(false);
+  const [posterOpen, setPosterOpen] = useState(false);
+  const closePoster = useCallback(() => setPosterOpen(false), []);
   const [copied, setCopied] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -56,6 +59,7 @@ export function BoardPage({ kind }: BoardPageProps) {
     setSharedData(null);
     setCuratedData(null);
     setShareOpen(false);
+    setPosterOpen(false);
     setRenaming(false);
     setConfirmDelete(false);
     window.scrollTo({ top: 0 });
@@ -103,6 +107,8 @@ export function BoardPage({ kind }: BoardPageProps) {
         .map(painting => ({ painting })),
     [boardFiles, byFile]
   );
+
+  const posterFiles = useMemo(() => entries.map(e => e.painting.file), [entries]);
 
   const loadMoreIdeas = useCallback(() => {
     if (!nextIdeasRef.current) return;
@@ -187,6 +193,22 @@ export function BoardPage({ kind }: BoardPageProps) {
 
   const shareUrl = ownBoard?.shareCode ? `${window.location.origin}/b/${ownBoard.shareCode}` : '';
 
+  const countLabel = `${entries.length} ${entries.length === 1 ? 'painting' : 'paintings'}`;
+  const posterHandle = kind === 'own' ? state?.handle : kind === 'shared' ? sharedData?.ownerHandle : null;
+  const posterButton = entries.length > 0 && (
+    <button className="text-link" type="button" aria-label="Download poster" onClick={() => setPosterOpen(true)}>
+      <Download size={13} />
+      {kind === 'own' ? (
+        <>
+          <span className="board-header__poster-long">Download poster</span>
+          <span className="board-header__poster-short">Poster</span>
+        </>
+      ) : (
+        'Download poster'
+      )}
+    </button>
+  );
+
   async function openShare() {
     if (!ownBoard) return;
     if (shareOpen) {
@@ -246,7 +268,7 @@ export function BoardPage({ kind }: BoardPageProps) {
         )}
 
         <p className="board-header__sub">
-          {entries.length} {entries.length === 1 ? 'painting' : 'paintings'}
+          {countLabel}
           {kind === 'curated' && curatedData?.subtitle ? ` · ${curatedData.subtitle}` : ''}
         </p>
 
@@ -255,6 +277,7 @@ export function BoardPage({ kind }: BoardPageProps) {
             <button className="text-link" type="button" onClick={() => void openShare()}>
               <Share2 size={13} /> {ownBoard.shareCode ? 'Shared' : 'Share'}
             </button>
+            {posterButton}
             <button
               className="text-link"
               type="button"
@@ -296,7 +319,18 @@ export function BoardPage({ kind }: BoardPageProps) {
             </button>
           </div>
         )}
+        {kind !== 'own' && posterButton && <div className="board-header__tools">{posterButton}</div>}
       </header>
+
+      {posterOpen && entries.length > 0 && (
+        <BoardPosterModal
+          title={title}
+          subtitle={posterHandle ? `${countLabel} · @${posterHandle}` : countLabel}
+          files={posterFiles}
+          shareUrl={kind === 'own' ? shareUrl || undefined : window.location.href}
+          onClose={closePoster}
+        />
+      )}
 
       {kind === 'own' && ownBoard && shareOpen && (
         <div className="share-panel">

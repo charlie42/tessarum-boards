@@ -31,6 +31,8 @@ export interface ServerOptions {
   authSecret?: string;
   googleClientId?: string;
   googleClientSecret?: string;
+  resendApiKey?: string;
+  emailFrom?: string;
   trustProxy?: string;
   disableJournal?: boolean;
   disableRateLimit?: boolean;
@@ -96,7 +98,9 @@ export async function createApp(options: ServerOptions = {}): Promise<{
     secret: authSecret,
     isProduction,
     googleClientId: options.googleClientId ?? process.env.GOOGLE_CLIENT_ID,
-    googleClientSecret: options.googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET
+    googleClientSecret: options.googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET,
+    resendApiKey: options.resendApiKey ?? process.env.RESEND_API_KEY,
+    emailFrom: options.emailFrom ?? process.env.EMAIL_FROM
   });
   await auth.migrate();
 
@@ -204,6 +208,9 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 <p>Paintings are drawn from open public-domain releases by the Rijksmuseum, the National Gallery of Art in Washington, the Cleveland Museum of Art, SMK (the National Gallery of Denmark), the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons, alongside works from the <a href="https://tessarum.com/">Tessarum museum phone wallpaper collection</a>.</p>
 <h2>Accounts &amp; privacy</h2>
 <p>You can browse, swipe, and save boards immediately without creating an account. Each board has a read-only share link you can send to anyone. Sign in with Google or an email and password whenever you want your boards synced across devices or to claim a public curator profile. We run no third-party analytics or ad trackers.</p>
+<h2>Open source &amp; contact</h2>
+<p>Tessarum Boards is open source under the MIT licence. You can read the code or run your own copy from <a href="https://github.com/charlie42/tessarum-boards" target="_blank" rel="noopener noreferrer">the GitHub repository</a>.</p>
+<p>If something looks wrong, <a href="https://github.com/charlie42/tessarum-boards/issues" target="_blank" rel="noopener noreferrer">report a bug</a> on GitHub or write to <a href="mailto:hello@tessarum.com">hello@tessarum.com</a>.</p>
 </main>`;
   }
 
@@ -229,7 +236,8 @@ export async function createApp(options: ServerOptions = {}): Promise<{
   function metaForRequest(req: express.Request): PageMeta {
     const baseDesc =
       'A free Pinterest-style visual discovery and mood-board tool for over 11,000 public-domain museum paintings for designers, creators, and art lovers. No ads, no AI-generated images.';
-    const fullUrl = `${siteOrigin}${req.originalUrl}`;
+    // Use pathname only so query params (?token=..., ?source=...) never leak into canonical or og:url.
+    const fullUrl = `${siteOrigin}${req.path}`;
 
     const boardMatch = /^\/b\/([A-Za-z0-9_-]+)$/.exec(req.path);
     if (boardMatch) {
@@ -293,13 +301,23 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       const profile = repo.getPublicProfile(profileMatch[1]);
       if (profile) {
         const name = profile.displayName || `@${profile.handle}`;
+        const boardLabel = `${profile.boards.length} public museum painting ${profile.boards.length === 1 ? 'board' : 'boards'}`;
+        const desc =
+          profile.boards.length > 0
+            ? `${boardLabel} by ${name}.`
+            : profile.likes
+              ? `${profile.likes.count} saved museum paintings by ${name}.`
+              : `Museum painting curator profile for ${name}.`;
+        const profileImage = profile.boards[0]
+          ? `${siteOrigin}${API_BASE}/og/board/${encodeURIComponent(profile.boards[0].shareCode)}.jpg`
+          : profile.likes
+            ? `${siteOrigin}${API_BASE}/og/board/${encodeURIComponent(profile.likes.shareCode)}.jpg`
+            : `${siteOrigin}${API_BASE}/og/site/boards.jpg`;
         return {
           title: `${name}, Tessarum Boards`,
-          description: `${profile.boards.length} public museum painting boards by ${name}.`,
+          description: desc,
           url: fullUrl,
-          image: profile.boards[0]
-            ? `${siteOrigin}${API_BASE}/og/board/${encodeURIComponent(profile.boards[0].shareCode)}.jpg`
-            : undefined
+          image: profileImage
         };
       }
     }
@@ -308,7 +326,8 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       return {
         title: 'Taste Test, Tessarum Boards',
         description: 'Swipe 10 public-domain museum paintings you love to map your eye and tune your wall.',
-        url: fullUrl
+        url: fullUrl,
+        image: `${siteOrigin}${API_BASE}/og/site/swipe.jpg`
       };
     }
 
@@ -317,8 +336,17 @@ export async function createApp(options: ServerOptions = {}): Promise<{
         title: 'About, Tessarum Boards',
         description: baseDesc,
         url: fullUrl,
+        image: `${siteOrigin}${API_BASE}/og/site/about.jpg`,
         jsonLd: appJsonLd(),
         rootHtml: renderAboutHtml(pool.count())
+      };
+    }
+
+    if (req.path === '/boards/reset-password') {
+      return {
+        title: 'Reset password, Tessarum Boards',
+        description: 'Choose a new password for your Tessarum Boards account.',
+        url: fullUrl
       };
     }
 
@@ -326,6 +354,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       title: 'Tessarum Boards, public-domain museum paintings',
       description: baseDesc,
       url: fullUrl,
+      image: `${siteOrigin}${API_BASE}/og/site/boards.jpg`,
       jsonLd: appJsonLd()
     };
   }
@@ -345,12 +374,13 @@ export async function createApp(options: ServerOptions = {}): Promise<{
   // SPA entry routes
   app.get(['/boards', '/boards/*', '/swipe', '/b/:code', '/t/:code', '/p/:file', '/u/:handle'], (req, res) => {
     const html = injectMeta(readTemplate(), metaForRequest(req));
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', req.path === '/boards/reset-password' ? 'no-store' : 'no-cache');
     if (
       req.path.startsWith('/b/') ||
       req.path.startsWith('/t/') ||
       req.path.startsWith('/boards/board/') ||
-      req.path === '/boards/saved'
+      req.path === '/boards/saved' ||
+      req.path === '/boards/reset-password'
     ) {
       res.setHeader('X-Robots-Tag', 'noindex');
     }

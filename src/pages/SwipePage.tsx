@@ -304,9 +304,9 @@ export function SwipePage() {
   const roundLabel = roundNumber === 1 ? 'Round 1 · Warm up' : `Round ${roundNumber} · Refine`;
   const roundHint =
     roundNumber > 1
-      ? 'Suggestions are warmer now — be pickier. Finishes at 10 likes.'
+      ? 'Suggestions are warmer now, so be pickier. Finishes at 10 likes.'
       : yesRows.length >= 3
-        ? 'Getting warmer — you can be pickier now.'
+        ? 'Getting warmer: you can be pickier now.'
         : 'Start loose: like anything in the right direction.';
 
   const cardTransform =

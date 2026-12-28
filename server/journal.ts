@@ -1,14 +1,36 @@
 import { createHash, randomBytes } from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 
-// Privacy-friendly server request log: no IP stored, no cookies logged,
-// private share/board tokens masked, daily rotating in-memory salt so visits
-// cannot be linked across days or restarts.
+// Privacy-friendly server request log compatible with Upscaler's 15-column TSV
+// schema: no IP stored, no visitor cookies, private share/board tokens masked,
+// daily rotating in-memory salt so visits cannot be linked across days or restarts.
+export const COLUMNS = [
+  'time',
+  'visit',
+  'kind',
+  'status',
+  'ms',
+  'bytes',
+  'dest',
+  'path',
+  'ref',
+  'lang',
+  'bot',
+  'formats',
+  'country',
+  'source',
+  'ua'
+] as const;
+
 const SALT = randomBytes(32);
 const KEEP_DAYS = 180;
+const OWNER_COOKIE = 'me';
+const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const SOURCE_RE = /^[a-z0-9-]{1,32}$/;
 
 const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -22,10 +44,135 @@ function visitHash(ip: string, ua: string, day: string): string {
     .slice(0, 8);
 }
 
-const clean = (v: unknown) =>
+const clean = (v: unknown): string =>
   String(v ?? '')
-    .replace(/[\t\r\n]/g, ' ')
+    .replace(/[\t\r\n]+/g, ' ')
     .trim();
+
+const field = (v: unknown): string => {
+  const text = clean(v);
+  return text.length ? text : '-';
+};
+
+// Known crawlers and automated clients. Order matters: generic rule is last.
+const CRAWLERS: readonly [RegExp, string, RegExp | null][] = [
+  [/googlebot|google-inspectiontool|storebot-google|google-extended/i, 'googlebot', /\.google(bot)?\.com$/],
+  [/bingbot|adidxbot|msnbot/i, 'bingbot', /\.search\.msn\.com$/],
+  [/gptbot|oai-searchbot|chatgpt-user/i, 'gptbot', null],
+  [/claudebot|claude-web|anthropic-ai/i, 'claudebot', null],
+  [/perplexitybot/i, 'perplexitybot', null],
+  [/applebot/i, 'applebot', null],
+  [/yandexbot|yandeximages/i, 'yandexbot', null],
+  [/duckduckbot/i, 'duckduckbot', null],
+  [/baiduspider/i, 'baiduspider', null],
+  [/ahrefsbot|semrushbot|mj12bot|dotbot|dataforseobot|petalbot|bytespider|amazonbot/i, 'seobot', null],
+  [
+    /facebookexternalhit|twitterbot|slackbot|telegrambot|discordbot|whatsapp|pinterestbot|redditbot|networkingextension/i,
+    'preview',
+    null
+  ],
+  [/headlesschrome|phantomjs|lighthouse|puppeteer|playwright|selenium/i, 'headless', null],
+  [/bot|crawler|spider|scraper|curl|wget|python-requests|node-fetch|httpx|axios|go-http-client/i, 'bot', null]
+];
+
+const verdicts = new Map<string, string>();
+const dnsInFlight = new Map<string, Promise<string>>();
+const VERDICT_LIMIT = 2000;
+const DNS_TIMEOUT_MS = 2000;
+const MAX_DNS_CONCURRENT = 8;
+let activeDns = 0;
+
+function stripIpv6Prefix(ip: string): string {
+  return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+}
+
+function isLocalOrPrivateIp(ip: string): boolean {
+  const bare = stripIpv6Prefix(ip.trim());
+  if (!bare || bare === '::1' || bare === 'localhost') return true;
+  if (bare.startsWith('127.') || bare.startsWith('10.') || bare.startsWith('192.168.')) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(bare)) return true;
+  if (/^(fc|fd|fe80):/i.test(bare)) return true;
+  return false;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('dns timeout')), ms);
+    timer.unref();
+    promise.then(
+      val => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      err => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function confirmCrawler(ip: string, name: string, hostPattern: RegExp): Promise<string> {
+  if (!ip) return 'unchecked';
+  const bare = stripIpv6Prefix(ip.trim());
+  if (isLocalOrPrivateIp(bare)) return 'nodns';
+  const key = `${bare} ${name}`;
+  const known = verdicts.get(key);
+  if (known) return known;
+  const existing = dnsInFlight.get(key);
+  if (existing) return existing;
+  if (activeDns >= MAX_DNS_CONCURRENT) return 'unchecked';
+
+  activeDns += 1;
+  const pending = (async () => {
+    let verdict = 'fake';
+    try {
+      const names = await withTimeout(dns.reverse(bare), DNS_TIMEOUT_MS);
+      const host = names.find(candidate => hostPattern.test(candidate));
+      if (host) {
+        const [back, back6] = await withTimeout(
+          Promise.all([dns.resolve(host).catch(() => [] as string[]), dns.resolve6(host).catch(() => [] as string[])]),
+          DNS_TIMEOUT_MS
+        );
+        verdict = [...back, ...back6].includes(bare) ? 'ok' : 'fake';
+      }
+    } catch {
+      verdict = 'nodns';
+    }
+    if (verdicts.size >= VERDICT_LIMIT) verdicts.clear();
+    verdicts.set(key, verdict);
+    return verdict;
+  })().finally(() => {
+    activeDns -= 1;
+    dnsInFlight.delete(key);
+  });
+
+  dnsInFlight.set(key, pending);
+  return pending;
+}
+
+export function claimedBy(ua: string): string | null {
+  const found = CRAWLERS.find(([pattern]) => pattern.test(ua));
+  return found && !found[2] ? found[1] : null;
+}
+
+async function botOf(ua: string, ip: string): Promise<string> {
+  if (!ua) return 'noua';
+  for (const [pattern, name, hostPattern] of CRAWLERS) {
+    if (!pattern.test(ua)) continue;
+    if (!hostPattern) return name;
+    return `${name}:${await confirmCrawler(ip, name, hostPattern)}`;
+  }
+  return '-';
+}
+
+const FORMATS = /image\/(avif|webp|jxl|heic)/g;
+
+export function formatsOf(accept: unknown): string {
+  const matches = String(accept ?? '').toLowerCase().match(FORMATS) ?? [];
+  const unique = [...new Set(matches.map(name => name.slice(6)))];
+  return unique.length ? unique.join(',') : '-';
+}
 
 export function maskPath(rawPath: string): string {
   const pathname = rawPath.split('?')[0] ?? rawPath;
@@ -38,18 +185,69 @@ export function maskPath(rawPath: string): string {
       .replace(/^(\/boards\/api\/taste-cards)\/[^/]+/, '$1/:code')
       .replace(/^(\/boards\/api\/boards)\/[^/]+/, '$1/:id')
       .replace(/^(\/boards\/api\/og\/(?:board|taste))\/[^/]+/, '$1/:code')
+      .replace(/^(\/boards\/api\/auth\/reset-password)\/[^/]+/, '$1/:token')
   );
 }
 
-function maskReferer(rawRef: unknown): string {
+export function refOf(rawRef: unknown): string {
   const str = clean(rawRef);
-  if (!str) return '';
+  if (!str) return '-';
   try {
     const parsed = new URL(str);
-    return `${parsed.origin}${maskPath(parsed.pathname)}`;
+    return `${parsed.host}${maskPath(parsed.pathname)}`;
   } catch {
-    return '';
+    return '-';
   }
+}
+
+function querySource(req: Request): string | null {
+  const value = req.query?.source;
+  return typeof value === 'string' ? value : null;
+}
+
+function isOwner(req: Request): boolean {
+  return (req.get('cookie') || '')
+    .split(';')
+    .some(pair => pair.trim() === `${OWNER_COOKIE}=1`);
+}
+
+function isOwnerMarkablePage(req: Request, pathname: string): boolean {
+  if (req.method !== 'GET') return false;
+  if (
+    pathname.startsWith('/boards/api/') ||
+    pathname.startsWith('/boards-assets/') ||
+    pathname.startsWith('/images/') ||
+    pathname.startsWith('/swipe/data/') ||
+    pathname === '/boards-favicon.svg'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function markOwner(req: Request, res: Response, pathname: string): void {
+  if (!isOwnerMarkablePage(req, pathname) || querySource(req) !== 'me' || isOwner(req)) return;
+  res.cookie(OWNER_COOKIE, '1', {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.protocol === 'https',
+    path: '/',
+    maxAge: ONE_YEAR_MS
+  });
+}
+
+function sourceOf(req: Request): string {
+  if (isOwner(req)) return 'me';
+  const value = querySource(req);
+  if (value === 'me') return 'me';
+  return value && SOURCE_RE.test(value) ? value : '-';
+}
+
+function kindOf(pathname: string, res: Response): string {
+  if (res.statusCode === 404) return 'miss';
+  if (pathname.startsWith('/images/') || pathname.startsWith('/boards/api/og/')) return 'image';
+  if (pathname.startsWith('/boards/api/')) return 'api';
+  return String(res.getHeader('content-type') || '').includes('text/html') ? 'page' : 'asset';
 }
 
 function chunkBytes(chunk: unknown, encoding?: BufferEncoding): number {
@@ -81,9 +279,19 @@ export function createJournal(logDir: string): RequestHandler {
   }
 
   return (req, res, next) => {
-    const start = Date.now();
+    const started = process.hrtime.bigint();
+    const time = new Date();
     // Capture full unstripped URL before sub-routers modify req.path.
-    const safePath = maskPath(req.originalUrl || req.url || req.path);
+    const rawPathname = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
+    let decodedPathname = rawPathname;
+    try {
+      decodedPathname = decodeURI(rawPathname);
+    } catch {
+      // Preserve raw pathname on malformed percent-encoding.
+    }
+    const safePath = maskPath(decodedPathname);
+    const source = sourceOf(req);
+    markOwner(req, res, rawPathname);
 
     let wireBytes = 0;
     const origWrite = res.write.bind(res);
@@ -104,28 +312,43 @@ export function createJournal(logDir: string): RequestHandler {
     } as typeof res.end;
 
     res.on('finish', () => {
-      const now = new Date();
-      const day = dayOf(now);
-      void prune(day);
-      const ua = clean(req.headers['user-agent']);
-      const ref = maskReferer(req.headers.referer);
-      const dest = clean(req.headers['sec-fetch-dest']);
-      const lang = clean(req.headers['accept-language']).split(',')[0] ?? '';
-      const bytes = wireBytes || Number(res.getHeader('content-length')) || 0;
-      const line = [
-        now.toISOString(),
-        visitHash(req.ip || '', ua, day),
-        req.method,
-        res.statusCode,
-        Date.now() - start,
-        bytes,
-        dest,
-        safePath,
-        ref,
-        lang,
-        ua
-      ].join('\t');
-      fsp.appendFile(path.join(logDir, `${day}.tsv`), `${line}\n`).catch(() => {});
+      void (async () => {
+        try {
+          const day = dayOf(time);
+          void prune(day);
+          const ua = clean(req.headers['user-agent']);
+          const ip = req.ip || '';
+          const ref = refOf(req.headers.referer);
+          const dest = clean(req.headers['sec-fetch-dest']) || 'none';
+          const lang = clean(req.headers['accept-language']).split(',')[0] || '-';
+          const bytes = wireBytes || Number(res.getHeader('content-length')) || 0;
+          const ms = (Number(process.hrtime.bigint() - started) / 1e6).toFixed(1);
+          const bot = await botOf(ua, ip);
+          const formats = formatsOf(req.headers.accept);
+          const line = [
+            time.toISOString().slice(0, 19) + 'Z',
+            visitHash(ip, ua, day),
+            kindOf(rawPathname, res),
+            res.statusCode,
+            ms,
+            bytes,
+            dest,
+            safePath,
+            ref,
+            lang,
+            bot,
+            formats,
+            '-',
+            source,
+            ua
+          ]
+            .map(field)
+            .join('\t');
+          await fsp.appendFile(path.join(logDir, `${day}.tsv`), `${line}\n`);
+        } catch {
+          // Never throw unhandled errors from request logging.
+        }
+      })();
     });
     next();
   };

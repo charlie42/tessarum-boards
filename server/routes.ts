@@ -4,10 +4,11 @@ import rateLimit from 'express-rate-limit';
 import type { AppAuth } from './auth.js';
 import type { ClipVisualSearch } from './clipSearch.js';
 import type { BoardsRepo } from './db.js';
-import { renderBoardOg, renderPaintingOg } from './og.js';
+import { renderBoardOg, renderPaintingOg, renderSiteOg, renderTasteCardOg } from './og.js';
 import type { PaintingPool } from './pool.js';
 
 const GUEST_COOKIE = 'tb_guest';
+const LEGACY_GUEST_COOKIE = 'boards';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_OG_CONCURRENT = 3;
@@ -102,13 +103,22 @@ export function createApiRouter({
   async function resolveActor(req: Request, res: Response, createGuest = true): Promise<Actor | null> {
     const session = await auth.getSession(req);
     const rawGuest = typeof req.cookies?.[GUEST_COOKIE] === 'string' ? req.cookies[GUEST_COOKIE] : '';
+    const rawLegacy = typeof req.cookies?.[LEGACY_GUEST_COOKIE] === 'string' ? req.cookies[LEGACY_GUEST_COOKIE] : '';
     const guestId = UUID_RE.test(rawGuest) ? rawGuest : null;
+    const legacyGuestId = UUID_RE.test(rawLegacy) ? rawLegacy : null;
 
     if (session?.user) {
       const userOwnerId = `user:${session.user.id}`;
       if (guestId) {
         repo.mergeGuestIntoUser(`guest:${guestId}`, userOwnerId, session.user.name);
         res.clearCookie(GUEST_COOKIE, { path: '/' });
+      }
+      if (legacyGuestId && legacyGuestId !== guestId) {
+        repo.mergeGuestIntoUser(`guest:${legacyGuestId}`, userOwnerId, session.user.name);
+      }
+      if (legacyGuestId) {
+        res.clearCookie(LEGACY_GUEST_COOKIE, { path: '/boards' });
+        res.clearCookie(LEGACY_GUEST_COOKIE, { path: '/' });
       }
       return {
         ownerId: userOwnerId,
@@ -123,6 +133,17 @@ export function createApiRouter({
 
     if (guestId) {
       return { ownerId: `guest:${guestId}`, isGuest: true, user: null };
+    }
+    if (legacyGuestId) {
+      // Promote legacy Upscaler `boards` cookie to `tb_guest` so existing visitors keep their boards.
+      res.cookie(GUEST_COOKIE, legacyGuestId, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: req.protocol === 'https',
+        path: '/',
+        maxAge: ONE_YEAR_MS
+      });
+      return { ownerId: `guest:${legacyGuestId}`, isGuest: true, user: null };
     }
     if (!createGuest) return null;
 
@@ -148,6 +169,7 @@ export function createApiRouter({
       ok: true,
       paintings: pool.count(),
       googleEnabled: auth.googleEnabled,
+      passwordResetEnabled: auth.passwordResetEnabled,
       visualSearch: clipSearch.available
     });
   });
@@ -155,9 +177,15 @@ export function createApiRouter({
   router.get('/config', (_req, res) => {
     res.json({
       googleEnabled: auth.googleEnabled,
+      passwordResetEnabled: auth.passwordResetEnabled,
       totalPaintings: pool.count(),
       visualSearch: clipSearch.available
     });
+  });
+
+  // Lightweight human-interaction signal compatible with Upscaler's journal rollup/board.
+  router.post('/note/hand', (_req, res) => {
+    res.status(204).end();
   });
 
   router.get('/search/visual', visualSearchLimiter, async (req, res, next) => {
@@ -459,6 +487,85 @@ export function createApiRouter({
     res.json(card);
   });
 
+  // Curated SFW museum masterpieces for each site OG card when running on the full Tessarum archive;
+  // falls back automatically to curated boards and pool samples on self-hosted or synthetic archives.
+  const PREFERRED_SITE_OG: Record<string, string[]> = {
+    boards: ['ts-vl-0263.jpg', 'ts-vl-0036.jpg', 'ts-vl-0178.jpg', 'ts-vl-0226.jpg'],
+    swipe: ['ts-vl-0262.jpg', 'ts-vl-0256.jpg', 'ts-vl-0091.jpg', 'ts-vl-0025.jpg'],
+    about: ['ts-vl-0495.jpg', 'ts-vl-0043.jpg', 'ts-vl-0037.jpg', 'ts-vl-0065.jpg']
+  };
+
+  function pickSiteOgFiles(kind: string, offset: number): string[] {
+    const preferred = (PREFERRED_SITE_OG[kind] ?? []).filter(f => pool.has(f));
+    if (preferred.length >= 4) return preferred;
+
+    const boards = pool.curatedBoards();
+    const out: string[] = [...preferred];
+    const seen = new Set<string>(preferred);
+    if (boards.length > 0) {
+      for (let round = 0; round < 3 && out.length < 12; round += 1) {
+        for (let i = 0; i < boards.length && out.length < 12; i += 1) {
+          const board = boards[(i + offset) % boards.length];
+          const candidate = board.files[round + offset] ?? board.files[round];
+          if (candidate && !seen.has(candidate)) {
+            seen.add(candidate);
+            out.push(candidate);
+          }
+        }
+      }
+    }
+    if (out.length < 12) {
+      for (const file of pool.sampleFiles(24)) {
+        if (!seen.has(file)) {
+          seen.add(file);
+          out.push(file);
+          if (out.length >= 12) break;
+        }
+      }
+    }
+    return out;
+  }
+
+  router.get('/og/site/:kind.jpg', ogLimiter, async (req, res, next) => {
+    try {
+      const kind = req.params.kind;
+      const count = pool.count();
+      const approx = count >= 1000 ? `${(Math.floor(count / 1000) * 1000).toLocaleString('en-US')}+` : `${count}`;
+      const spec =
+        kind === 'boards'
+          ? {
+              offset: 0,
+              eyebrow: 'Tessarum Boards',
+              title: 'Public-domain museum paintings',
+              subtitle: `${approx} works from open museum collections. No ads, no AI.`
+            }
+          : kind === 'swipe'
+            ? {
+                offset: 3,
+                eyebrow: 'Taste Test',
+                title: 'Find your taste in painting',
+                subtitle: 'Swipe 10 museum paintings you love to map your eye and tune your wall.'
+              }
+            : kind === 'about'
+              ? {
+                  offset: 6,
+                  eyebrow: 'About',
+                  title: 'Visual discovery for museum art',
+                  subtitle: `${approx} public-domain paintings from seven open archives.`
+                }
+              : null;
+      if (!spec) return res.status(404).end();
+      const files = pickSiteOgFiles(kind, spec.offset);
+      const buf = await renderOgOnce(`s:${kind}`, count, () =>
+        renderSiteOg(wallDir, files, spec.title, spec.subtitle, spec.eyebrow)
+      );
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.type('image/jpeg').send(buf);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/og/taste/:code.jpg', ogLimiter, async (req, res, next) => {
     try {
       const card = repo.getTasteCard(req.params.code);
@@ -466,7 +573,9 @@ export function createApiRouter({
       const title = card.ownerHandle ? `@${card.ownerHandle} · Taste in painting` : 'Taste in painting';
       const subtitle =
         card.artists.slice(0, 3).join(' · ') || card.eraLabel || 'Public-domain museum paintings';
-      const buf = await renderOgOnce(`t:${card.code}`, 1, () => renderBoardOg(wallDir, card.files, title, subtitle));
+      const buf = await renderOgOnce(`t:${card.code}`, 1, () =>
+        renderTasteCardOg(wallDir, card.files, title, subtitle, card.eraLabel)
+      );
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.type('image/jpeg').send(buf);
     } catch (error) {

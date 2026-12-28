@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
     "verify": "yarn typecheck && yarn test && yarn build",
-    "feature": "tsx scripts/feature-board.ts",
+    "feature": "tsx server/feature-board.ts",
+    "import-legacy": "tsx server/import-legacy-boards.ts",
     "sample-data": "tsx scripts/make-sample-data.ts"
   },
   "dependencies": {
