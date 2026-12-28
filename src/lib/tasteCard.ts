@@ -1,10 +1,12 @@
 import { cosine, SWIPE_TARGET_YES, type FeatureSpace, type SwipeScorer } from './taste';
+import { topStyles } from './styles';
 import type { Painting } from './types';
 
 export interface TasteProfile {
   paintings: Painting[]; // 6 of the user's own liked paintings (latest round first, sharp & spread out)
   swapCandidates: Painting[]; // Ordered swap cycle: initial 6, remaining latest-round likes by fit, then earlier likes by fit
   likedArtists: string[]; // Named artists from the card's paintings (fallback to all likes if none)
+  styles: string[]; // Schools & styles of the card's paintings, e.g. "Danish Golden Age"
   eraLabel: string | null; // e.g. "Mostly 19th century", only shown when genuine
   totalLikes: number;
 }
@@ -200,6 +202,7 @@ export function buildTasteProfile(
     paintings: featured,
     swapCandidates,
     likedArtists,
+    styles: topStyles(featured),
     eraLabel,
     totalLikes: uniqueRows.length
   };
@@ -293,35 +296,37 @@ export async function extractPalette(urls: string[]): Promise<string[]> {
 
 export type TasteCardFormat = 'story' | 'post';
 
-function drawArtistLines(
+function drawWrappedList(
   ctx: CanvasRenderingContext2D,
-  artists: string[],
+  items: string[],
   x: number,
   startY: number,
   maxWidth: number,
-  lineHeight: number
+  lineHeight: number,
+  maxItems = 4,
+  maxLines = 2
 ): number {
   const sep = '  ·  ';
   const lines: string[] = [];
   let current = '';
 
-  for (const name of artists.slice(0, 4)) {
+  for (const name of items.slice(0, maxItems)) {
     const candidate = current ? `${current}${sep}${name}` : name;
     if (ctx.measureText(candidate).width <= maxWidth) {
       current = candidate;
     } else if (!current) {
       lines.push(name);
-      if (lines.length === 2) break;
+      if (lines.length === maxLines) break;
     } else {
       lines.push(current);
-      if (lines.length === 2) {
+      if (lines.length === maxLines) {
         current = '';
         break;
       }
       current = name;
     }
   }
-  if (current && lines.length < 2) lines.push(current);
+  if (current && lines.length < maxLines) lines.push(current);
 
   let y = startY;
   for (const line of lines) {
@@ -418,7 +423,7 @@ export async function renderTasteCardPng(
   }
 
   const gridBottom = topY + rows * tileH + (rows - 1) * gap;
-  const barY = gridBottom + (isStory ? 36 : 34);
+  const barY = gridBottom + (isStory ? 32 : 30);
   const barH = 18;
   const swatches = palette.length ? palette : ['#393b3f', '#605c52', '#897d69', '#5e6b70', '#a99e8a'];
   const swW = gridW / swatches.length;
@@ -427,28 +432,43 @@ export async function renderTasteCardPng(
     ctx.fillRect(pad + idx * swW, barY, Math.ceil(swW), barH);
   });
 
-  let textY = barY + barH + (isStory ? 56 : 52);
+  const ruleY = isStory ? 1668 : H - 94;
+  const footY = isStory ? 1716 : H - 50;
+
+  let textY = barY + barH + (isStory ? 44 : 42);
   if (profile.likedArtists.length > 0) {
     ctx.fillStyle = '#a5a29b';
-    ctx.font = `500 ${isStory ? 18 : 16}px "Sometype Mono", ui-monospace, monospace`;
+    ctx.font = `500 ${isStory ? 17 : 15}px "Sometype Mono", ui-monospace, monospace`;
     setLetterSpacing(ctx, '3px');
     ctx.fillText('ARTISTS', pad, textY);
     setLetterSpacing(ctx, '0px');
-    textY += isStory ? 42 : 38;
+    textY += isStory ? 36 : 34;
     ctx.fillStyle = '#edeae3';
-    ctx.font = `500 ${isStory ? 26 : 24}px "Sometype Mono", ui-monospace, monospace`;
-    textY = drawArtistLines(ctx, profile.likedArtists, pad, textY, gridW, isStory ? 36 : 34);
+    ctx.font = `500 ${isStory ? 24 : 22}px "Sometype Mono", ui-monospace, monospace`;
+    textY = drawWrappedList(ctx, profile.likedArtists, pad, textY, gridW, isStory ? 32 : 30, 4, 2);
     textY += 12;
   }
 
-  if (profile.eraLabel) {
+  if (profile.styles.length > 0) {
     ctx.fillStyle = '#a5a29b';
-    ctx.font = `400 ${isStory ? 21 : 19}px "Sometype Mono", ui-monospace, monospace`;
-    ctx.fillText(profile.eraLabel, pad, textY, gridW);
+    ctx.font = `500 ${isStory ? 17 : 15}px "Sometype Mono", ui-monospace, monospace`;
+    setLetterSpacing(ctx, '3px');
+    ctx.fillText('SCHOOLS & STYLES', pad, textY);
+    setLetterSpacing(ctx, '0px');
+    textY += isStory ? 32 : 30;
+    ctx.fillStyle = '#edeae3';
+    ctx.font = `400 ${isStory ? 20 : 19}px "Sometype Mono", ui-monospace, monospace`;
+    const styleLineH = isStory ? 27 : 26;
+    const maxStyleLines = profile.eraLabel && textY + styleLineH * 2 + 24 > ruleY ? 1 : 2;
+    textY = drawWrappedList(ctx, profile.styles, pad, textY, gridW, styleLineH, 3, maxStyleLines);
+    textY += 8;
   }
 
-  const ruleY = isStory ? 1656 : H - 100;
-  const footY = isStory ? 1704 : H - 54;
+  if (profile.eraLabel && textY + 8 <= ruleY) {
+    ctx.fillStyle = '#a5a29b';
+    ctx.font = `400 ${isStory ? 19 : 18}px "Sometype Mono", ui-monospace, monospace`;
+    ctx.fillText(profile.eraLabel, pad, textY, gridW);
+  }
 
   ctx.strokeStyle = 'rgba(237, 234, 227, 0.16)';
   ctx.lineWidth = 1;

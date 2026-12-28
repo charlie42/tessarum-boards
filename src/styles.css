@@ -1307,6 +1307,11 @@ input {
 
 .swipe-card.is-dragging {
   transition: none;
+  animation: none;
+}
+
+.swipe-card.is-flying {
+  animation: none;
 }
 
 .swipe-card__img-wrap {
@@ -1399,7 +1404,7 @@ input {
   text-align: left;
 }
 
-.swipe-about h2 {
+.swipe-about.prose h2 {
   margin-top: 0;
 }
 
@@ -2313,6 +2318,9 @@ input {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .swipe-card {
+    animation: none;
+  }
   .pin .pin__link::after,
   .toast::after,
   .float-mark {

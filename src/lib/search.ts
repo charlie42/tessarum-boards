@@ -1,5 +1,9 @@
 import MiniSearch from 'minisearch';
+import { findStyle, styleOf } from './styles';
+import { foldText } from './text';
 import type { Painting } from './types';
+
+export { foldText };
 
 export interface ArtistHit {
   name: string;
@@ -12,36 +16,10 @@ export interface SearchResult {
   rows: number[];
   /** True when the query clearly targets an artist (exact or fuzzy match on an artist name). */
   isArtistQuery: boolean;
-}
-
-// Normalizes European/Nordic characters that Unicode NFKD does not decompose,
-// plus strips accents and punctuation so "kobke", "hammershoi", "cw eckersberg",
-// and "mednyanszky" match cleanly.
-const EXTRA_FOLDS: Record<string, string> = {
-  ø: 'o',
-  æ: 'ae',
-  œ: 'oe',
-  ß: 'ss',
-  ł: 'l',
-  đ: 'd',
-  ð: 'd',
-  þ: 'th',
-  å: 'a'
-};
-
-export function foldText(input: string): string {
-  const lowered = input.toLowerCase();
-  let replaced = '';
-  for (const ch of lowered) {
-    replaced += EXTRA_FOLDS[ch] ?? ch;
-  }
-  return replaced
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/([a-z])\.([a-z])\./g, '$1$2')
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  /** Set when the query names a school or style, e.g. "danish golden age". */
+  style: string | null;
+  /** Sampled painting rows belonging to `style` when matched. */
+  styleRows: number[];
 }
 
 const ANONYMOUS_RE = /^(unknown|anonymous|unidentified|school of|workshop|follower of|after |copy after)/i;
@@ -70,6 +48,7 @@ function fuzzyLimit(term: string): number | boolean {
 export interface CatalogSearch {
   search: (query: string, limit?: number) => SearchResult;
   rowsByArtist: (artistName: string) => number[];
+  rowsByStyle: (styleName: string, limit?: number) => number[];
   topArtists: (limit?: number) => ArtistHit[];
 }
 
@@ -83,6 +62,15 @@ export function buildCatalogSearch(paintings: Painting[]): CatalogSearch {
       byArtist.set(p.artist, bucket);
     }
     bucket.push(p.row);
+  }
+
+  const byStyle = new Map<string, number[]>();
+  for (const p of paintings) {
+    const style = styleOf(p);
+    if (!style) continue;
+    const bucket = byStyle.get(style);
+    if (bucket) bucket.push(p.row);
+    else byStyle.set(style, [p.row]);
   }
 
   const artistDocs: ArtistDoc[] = [];
@@ -124,9 +112,19 @@ export function buildCatalogSearch(paintings: Painting[]): CatalogSearch {
     }))
   );
 
+  function sampleRows(source: number[], limit: number): number[] {
+    if (!source.length) return [];
+    const step = Math.max(1, source.length / limit);
+    return Array.from({ length: Math.min(limit, source.length) }, (_, i) => source[Math.floor(i * step)]);
+  }
+
   function search(rawQuery: string, limit = 160): SearchResult {
     const q = foldText(rawQuery);
-    if (!q) return { artists: [], rows: [], isArtistQuery: false };
+    if (!q) return { artists: [], rows: [], isArtistQuery: false, style: null, styleRows: [] };
+
+    const style = findStyle(q);
+    const rawStyleRows = style ? byStyle.get(style) : undefined;
+    const styleRows = rawStyleRows ? sampleRows(rawStyleRows, limit) : [];
 
     const terms = q.split(' ');
     const artistHitsRaw = artistIndex.search(q, {
@@ -200,11 +198,23 @@ export function buildCatalogSearch(paintings: Painting[]): CatalogSearch {
       }
     }
 
-    return { artists, rows, isArtistQuery };
+    return {
+      artists,
+      rows,
+      isArtistQuery,
+      style: styleRows.length ? style : null,
+      styleRows
+    };
   }
 
   function rowsByArtist(artistName: string): number[] {
     return byArtist.get(artistName) ?? [];
+  }
+
+  function rowsByStyle(styleName: string, limit = 160): number[] {
+    const resolved = findStyle(styleName);
+    if (!resolved) return [];
+    return sampleRows(byStyle.get(resolved) ?? [], limit);
   }
 
   function topArtists(limit = 30): ArtistHit[] {
@@ -215,5 +225,5 @@ export function buildCatalogSearch(paintings: Painting[]): CatalogSearch {
       .map(([name, rows]) => ({ name, count: rows.length, rows }));
   }
 
-  return { search, rowsByArtist, topArtists };
+  return { search, rowsByArtist, rowsByStyle, topArtists };
 }

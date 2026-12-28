@@ -425,6 +425,15 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
     expect(rootSwipeRes.status).toBe(200);
     expect(await rootSwipeRes.text()).toContain('Discover your taste in art');
 
+    for (const trailing of ['/swipe/', '/boards/swipe/']) {
+      const trailingRes = await fetch(`${baseUrl}${trailing}`);
+      expect(trailingRes.status).toBe(200);
+      const trailingHtml = await trailingRes.text();
+      expect(trailingHtml).toContain('Discover your taste in art');
+      expect(trailingHtml).toContain('rel="canonical" href="http://127.0.0.1/swipe"');
+      expect(trailingHtml).toContain('Tessarum Art Taste Test');
+    }
+
     for (const kind of ['boards', 'swipe', 'about']) {
       const ogRes = await fetch(`${baseUrl}${API_BASE}/og/site/${kind}.jpg`);
       expect(ogRes.status).toBe(200);

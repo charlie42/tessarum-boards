@@ -11,6 +11,7 @@ import {
   decodeLookalikes
 } from '../src/lib/taste';
 import { buildTasteProfile, extractCardArtists, swapTasteCardTile } from '../src/lib/tasteCard';
+import { styleOf, topStyles } from '../src/lib/styles';
 import type { Painting, RawIndex } from '../src/lib/types';
 import { buildFixtureData } from './fixture';
 
@@ -148,6 +149,7 @@ describe('Swipe scorer (unlocks cleanly at 10 likes even with 0 passes)', () => 
     expect(profile.paintings.every(p => friedrichRows.includes(p.row))).toBe(true);
     expect(profile.swapCandidates.length).toBe(10);
     expect(profile.likedArtists).toContain('Caspar David Friedrich');
+    expect(profile.styles).toEqual(['Romanticism']);
   });
 
   it('prioritizes the latest round for initial tiles and cycles latest spares before earlier likes without duplicates', () => {
@@ -211,5 +213,40 @@ describe('Swipe scorer (unlocks cleanly at 10 likes even with 0 passes)', () => 
     // No-op when there are no spare candidates.
     const small = profile.paintings;
     expect(swapTasteCardTile(small, small, 0)).toBe(small);
+  });
+});
+
+describe('Schools & styles', () => {
+  const style = (artist: string, date = '') => styleOf({ artist, date });
+
+  it('labels artists across spelling variants, workshops, and joint credits', () => {
+    expect(style('Christen Købke')).toBe('Danish Golden Age');
+    expect(style('Rembrandt van Rijn, workshop and Rembrandt van Rijn')).toBe('Dutch Golden Age');
+    expect(style('Studio of Sir Peter Paul Rubens')).toBe('Flemish Baroque');
+    expect(style('El Greco (Domenikos Theotokopoulos)')).toBe('Mannerism');
+    expect(style('Unknown (Korea, Joseon dynasty (1392−1910) or Japanese colonial period)')).toBe('Korean Painting');
+  });
+
+  it('labels joint credits only when every painter belongs to the same school', () => {
+    expect(style('Jan van der Heyden and Adriaen van de Velde')).toBe('Dutch Golden Age');
+    expect(style('Joos de Momper (II) and Jan Brueghel (I)')).toBe('Flemish Baroque');
+    expect(style('Caspar Netscher and Anthony van Dyck')).toBeNull();
+    expect(style('Henry Bone, Titian')).toBeNull();
+    expect(style('Unknown artist and Guido Reni')).toBeNull();
+  });
+
+  it('leaves unknown artists unlabeled unless the museum dates a Dutch work to the 1600s', () => {
+    expect(style('Unknown artist', '1650')).toBeNull();
+    expect(style('Somebody Unlisted')).toBeNull();
+    expect(style('Imitator of Vincent van Gogh')).toBeNull();
+    expect(style('Unknown artist, Northern Netherlands', '1650–1699')).toBe('Dutch Golden Age');
+    expect(style('Unknown artist, Northern Netherlands', '1650 − 1699')).toBe('Dutch Golden Age');
+    expect(style('Unknown artist, Northern Netherlands', '1650 - 1699')).toBe('Dutch Golden Age');
+    expect(style('Unknown artist, Northern Netherlands', '1750–1800')).toBeNull();
+  });
+
+  it('ranks the most common styles first', () => {
+    const works = ['Claude Monet', 'Christen Købke', 'Wilhelm Bendz', 'Nobody'].map(artist => ({ artist, date: '' }));
+    expect(topStyles(works)).toEqual(['Danish Golden Age', 'Impressionism']);
   });
 });

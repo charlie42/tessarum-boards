@@ -24,7 +24,7 @@ export function Header() {
         <Link to="/boards" className={isExplore ? 'is-active' : undefined}>
           Explore
         </Link>
-        <Link to="/boards/swipe" className={isSwipe ? 'is-active' : undefined}>
+        <Link to="/swipe" className={isSwipe ? 'is-active' : undefined}>
           Taste test
         </Link>
         <Link to="/boards/saved" className={isSaved ? 'is-active' : undefined}>

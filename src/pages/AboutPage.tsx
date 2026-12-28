@@ -29,7 +29,7 @@ export function AboutPage() {
         Every painting is represented by a compact visual embedding from CLIP, comparing light, color, composition, and
         subject rather than titles or tags. You can search visually by mood or scene, or search by artist and title. As
         you save works on <Link to="/boards">Explore</Link> or rate paintings in the{' '}
-        <Link to="/boards/swipe">Taste test</Link>, recommendations adapt locally in your browser.
+        <Link to="/swipe">Taste test</Link>, recommendations adapt locally in your browser.
       </p>
       <p>
         Opening any painting shows visually similar works beneath it, along with museum notes and a direct link to the

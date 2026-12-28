@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { extractPalette } from '../lib/tasteCard';
+import { topStyles } from '../lib/styles';
 import type { SharedTasteCard } from '../lib/types';
 
 export function TasteCardPage() {
@@ -41,7 +42,7 @@ export function TasteCardPage() {
       <main className="main main--narrow">
         <p className="empty-note">That taste card could not be found.</p>
         <p style={{ textAlign: 'center' }}>
-          <Link className="btn" to="/boards/swipe">
+          <Link className="btn" to="/swipe">
             Take the taste test
           </Link>
         </p>
@@ -60,6 +61,7 @@ export function TasteCardPage() {
   const works = card.files
     .map(f => byFile.get(f))
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  const styles = topStyles(works);
 
   return (
     <main className="main">
@@ -106,10 +108,23 @@ export function TasteCardPage() {
           </>
         )}
 
+        {styles.length > 0 && (
+          <>
+            <p className="taste-card__label">Schools &amp; styles</p>
+            <p className="taste-card__artists">
+              {styles.map(style => (
+                <Link key={style} to={`/boards?style=${encodeURIComponent(style)}`}>
+                  {style}
+                </Link>
+              ))}
+            </p>
+          </>
+        )}
+
         {card.eraLabel && <p className="taste-card__meta">{card.eraLabel}</p>}
 
         <div className="taste-card__actions">
-          <Link className="btn" to="/boards/swipe">
+          <Link className="btn" to="/swipe">
             Take the taste test yourself
             <ArrowRight size={14} />
           </Link>

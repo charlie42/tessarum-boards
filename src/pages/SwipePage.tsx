@@ -83,7 +83,21 @@ export function SwipePage() {
     }
   }, []);
 
+  const resetDrag = useCallback(() => {
+    startXRef.current = null;
+    startYRef.current = null;
+    dragAxisRef.current = null;
+    didDragRef.current = false;
+    setDragging(false);
+    setDragX(0);
+  }, []);
+
   useEffect(() => () => clearFlyTimer(), [clearFlyTimer]);
+
+  // Clear any in-progress pointer drag state whenever the active card changes.
+  useEffect(() => {
+    resetDrag();
+  }, [currentRow, resetDrag]);
 
   // Recover cleanly if user signs out or resets swipes while viewing results.
   useEffect(() => {
@@ -138,6 +152,7 @@ export function SwipePage() {
       const queuedNext = nextRow;
 
       clearFlyTimer();
+      resetDrag();
       setFlyDir(liked ? 1 : -1);
       setHistory(prev => [...prev, { file, row, liked }]);
       void recordSwipe(file, liked).then(ok => {
@@ -176,7 +191,7 @@ export function SwipePage() {
         }
       }, 190);
     },
-    [currentPainting, scorer, flyDir, yesRows.length, roundGoal, recordSwipe, excludeSet, nextRow, clearFlyTimer]
+    [currentPainting, scorer, flyDir, yesRows.length, roundGoal, recordSwipe, excludeSet, nextRow, clearFlyTimer, resetDrag]
   );
 
   const undo = useCallback(async () => {
@@ -186,7 +201,7 @@ export function SwipePage() {
     undoBusyRef.current = true;
     clearFlyTimer();
     setFlyDir(0);
-    setDragX(0);
+    resetDrag();
     try {
       const ok = await undoSwipe(last.file);
       if (!ok) return;
@@ -196,7 +211,7 @@ export function SwipePage() {
     } finally {
       undoBusyRef.current = false;
     }
-  }, [history, undoSwipe, clearFlyTimer]);
+  }, [history, undoSwipe, clearFlyTimer, resetDrag]);
 
   useEffect(() => {
     if (mode !== 'play' || modalOpen) return;
@@ -250,7 +265,7 @@ export function SwipePage() {
       if (!ok) return false;
       clearFlyTimer();
       setFlyDir(0);
-      setDragX(0);
+      resetDrag();
       setHistory([]);
       setRoundStartLikes(0);
       setCurrentRow(-1);
@@ -266,7 +281,7 @@ export function SwipePage() {
   function startNextRound() {
     clearFlyTimer();
     setFlyDir(0);
-    setDragX(0);
+    resetDrag();
     setRoundStartLikes(yesRows.length);
     setCurrentRow(-1);
     setNextRow(-1);
@@ -274,10 +289,38 @@ export function SwipePage() {
     window.scrollTo({ top: 0 });
   }
 
+  const aboutSection = (
+    <section className="swipe-about prose">
+      <h2>How the art taste test works</h2>
+      <p>
+        Swipe through {paintings.length ? paintings.length.toLocaleString() : 'over 11,000'} public-domain museum
+        paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show
+        the paintings closest to your taste, builds a shareable art taste card with your color palette, artists, and
+        styles, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.
+      </p>
+      <p>
+        Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual
+        embeddings from CLIP, picking up on light, color, mood, brushwork, and composition.
+      </p>
+      <p>
+        The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National
+        Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National
+        Gallery, the Mauritshuis, and Wikimedia Commons. Paintings link to their source museum archive or collection
+        page.
+      </p>
+      <p>
+        Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no account
+        or sign-up required. You can also browse and gather paintings into mood boards on{' '}
+        <Link to="/boards">Tessarum Boards</Link>.
+      </p>
+    </section>
+  );
+
   if (mode === 'results' && tasteProfile) {
     const completedRounds = Math.max(1, Math.floor(yesRows.length / ROUND_SIZE));
     return (
       <main className="main">
+        <h1 className="sr-only">Discover your taste in art</h1>
         <TasteCardView
           profile={tasteProfile}
           nextRoundNumber={completedRounds + 1}
@@ -293,6 +336,7 @@ export function SwipePage() {
           onLoadMore={() => setShownCount(c => Math.min(rankedRows.length, c + 30))}
           renderCard={entry => <PaintingCard painting={entry.painting} />}
         />
+        {aboutSection}
       </main>
     );
   }
@@ -319,6 +363,7 @@ export function SwipePage() {
 
   return (
     <main className="main">
+      <h1 className="sr-only">Discover your taste in art</h1>
       <div className="swipe-wrap">
         <div className="swipe-progress">
           <div className="swipe-progress__row">
@@ -351,7 +396,7 @@ export function SwipePage() {
             <div className="swipe-deck">
               <figure
                 key={currentPainting.file}
-                className={`swipe-card${dragging ? ' is-dragging' : ''}`}
+                className={`swipe-card${dragging ? ' is-dragging' : ''}${flyDir !== 0 ? ' is-flying' : ''}`}
                 style={{
                   transform: cardTransform,
                   opacity: flyDir !== 0 ? 0 : 1
@@ -402,20 +447,8 @@ export function SwipePage() {
                     setDragX(0);
                   }
                 }}
-                onPointerCancel={() => {
-                  startXRef.current = null;
-                  startYRef.current = null;
-                  dragAxisRef.current = null;
-                  setDragging(false);
-                  setDragX(0);
-                }}
-                onContextMenu={() => {
-                  startXRef.current = null;
-                  startYRef.current = null;
-                  dragAxisRef.current = null;
-                  setDragging(false);
-                  setDragX(0);
-                }}
+                onPointerCancel={resetDrag}
+                onContextMenu={resetDrag}
               >
                 <div
                   className="swipe-card__img-wrap"
@@ -499,30 +532,7 @@ export function SwipePage() {
         )}
       </div>
 
-      <section className="swipe-about prose">
-        <h2>About the art taste test</h2>
-        <p>
-          Swipe through {paintings.length ? paintings.length.toLocaleString() : 'over 11,000'} public-domain museum
-          paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show
-          the paintings closest to your taste, builds a shareable art taste card with your color palette and artists,
-          and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.
-        </p>
-        <p>
-          Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual
-          embeddings from CLIP, picking up on light, color, mood, brushwork, and composition.
-        </p>
-        <p>
-          The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the
-          National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the
-          Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Every painting links directly to its source
-          museum archive.
-        </p>
-        <p>
-          Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no
-          account or sign-up required. You can also browse and gather paintings into mood boards on{' '}
-          <Link to="/boards">Tessarum Boards</Link>.
-        </p>
-      </section>
+      {aboutSection}
     </main>
   );
 }

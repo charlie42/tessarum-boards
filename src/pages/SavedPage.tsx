@@ -251,7 +251,7 @@ export function SavedPage() {
           {totalSaved === 0 ? (
             <>
               Nothing saved yet. Browse <Link className="text-link" to="/boards">Explore</Link> or take the{' '}
-              <Link className="text-link" to="/boards/swipe">Taste test</Link>.
+              <Link className="text-link" to="/swipe">Taste test</Link>.
             </>
           ) : (
             'Every saved painting is already organized into a board.'

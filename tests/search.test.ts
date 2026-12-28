@@ -106,4 +106,45 @@ describe('MiniSearch fuzzy artist & painting search', () => {
     expect(res.isArtistQuery).toBe(false);
     expect(res.rows.length).toBe(0);
   });
+
+  it('finds paintings by school or style name without hiding title or artist hits', () => {
+    const result = catalog.search('romanticism');
+    expect(result.style).toBe('Romanticism');
+    expect(result.styleRows.length).toBeGreaterThan(0);
+    expect(new Set(result.styleRows).size).toBe(result.styleRows.length);
+    expect(result.styleRows.some(r => /Caspar David Friedrich/.test(paintings[r].artist))).toBe(true);
+    expect(catalog.rowsByStyle('Romanticism')).toEqual(result.styleRows);
+    expect(catalog.search('friedrich').style).toBeNull();
+    expect(catalog.search('friedrich').styleRows).toEqual([]);
+
+    // A style word that also appears in painting titles must still keep title hits in `rows`.
+    const synthetic = buildCatalogSearch([
+      {
+        row: 0,
+        file: 'gothic-cathedral.jpg',
+        title: 'Gothic Cathedral at Dusk',
+        artist: 'Carl Friedrich Lessing',
+        date: '1835',
+        museum: 'Test',
+        page: '',
+        width: 800,
+        height: 1000
+      },
+      {
+        row: 1,
+        file: 'simone-martini.jpg',
+        title: 'Annunciation',
+        artist: 'Simone Martini',
+        date: '1333',
+        museum: 'Test',
+        page: '',
+        width: 800,
+        height: 1000
+      }
+    ]);
+    const gothic = synthetic.search('gothic');
+    expect(gothic.style).toBe('Gothic');
+    expect(gothic.styleRows).toEqual([1]);
+    expect(gothic.rows).toContain(0);
+  });
 });

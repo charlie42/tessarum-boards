@@ -202,7 +202,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 <h2>Who is it for?</h2>
 <p>It is built for finding a visual direction even when you do not know the artist or exact painting you are looking for. That includes designers (mood boards, book covers, album art, posters, packaging, editorial layouts), writers and content creators (YouTube thumbnails, video essays, Substack and blog headers, playlist covers), and artists looking for composition, lighting, or color references. You can also use a board to pick paintings to print and frame, plan a gallery wall, or display on a Frame TV.</p>
 <h2>How visual discovery works</h2>
-<p>Every painting is represented by a compact visual embedding from CLIP, comparing light, color, composition, and subject rather than titles or tags. You can search visually by mood or scene, or search by artist and title. As you save works on <a href="/boards">Explore</a> or rate paintings in the <a href="/boards/swipe">Taste test</a>, recommendations adapt locally in your browser.</p>
+<p>Every painting is represented by a compact visual embedding from CLIP, comparing light, color, composition, and subject rather than titles or tags. You can search visually by mood or scene, or search by artist and title. As you save works on <a href="/boards">Explore</a> or rate paintings in the <a href="/swipe">Taste test</a>, recommendations adapt locally in your browser.</p>
 <p>Opening any painting shows visually similar works beneath it, along with museum notes and a direct link to the source archive where you can check the licence and download the full-resolution image. Under each board, &ldquo;More ideas for this board&rdquo; suggests paintings matched to the works already inside it.</p>
 <h2>Collections included</h2>
 <p>Paintings are drawn from open public-domain releases by the Rijksmuseum, the National Gallery of Art in Washington, the Cleveland Museum of Art, SMK (the National Gallery of Denmark), the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons, alongside works from the <a href="https://tessarum.com/">Tessarum museum phone wallpaper collection</a>.</p>
@@ -219,10 +219,10 @@ export async function createApp(options: ServerOptions = {}): Promise<{
     return `<main class="main">
 <section class="swipe-about prose">
 <h1>Discover your taste in art</h1>
-<p>Swipe through ${countLabel} public-domain museum paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show the paintings closest to your taste, builds a shareable art taste card with your color palette and artists, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.</p>
+<p>Swipe through ${countLabel} public-domain museum paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show the paintings closest to your taste, builds a shareable art taste card with your color palette, artists, and styles, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.</p>
 <h2>How the art taste test works</h2>
 <p>Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual embeddings from CLIP, picking up on light, color, mood, brushwork, and composition.</p>
-<p>The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Every painting links directly to its source museum archive.</p>
+<p>The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Paintings link to their source museum archive or collection page.</p>
 <p>Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no account or sign-up required. You can also browse and gather paintings into mood boards on <a href="/boards">Tessarum Boards</a>.</p>
 </section>
 </main>`;
@@ -240,7 +240,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       operatingSystem: 'Any',
       isAccessibleForFree: true,
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-      description: `A free art taste test for ${countLabel} public-domain museum paintings from seven open museum collections. Swipe right or left on paintings; after 10 likes, a browser-side CLIP model ranks the paintings closest to your taste, generates a shareable art taste card, and personalizes your mood-board wall. No ads, no AI-generated images, no sign-up required.`
+      description: `A free art taste test for ${countLabel} public-domain museum paintings from seven open museum collections. Swipe right or left on paintings; after 10 likes, a browser-side taste model using CLIP visual embeddings ranks the paintings closest to your taste, generates a shareable art taste card, and personalizes your mood-board wall. No ads, no AI-generated images, no sign-up required.`
     };
   }
 
@@ -263,13 +263,18 @@ export async function createApp(options: ServerOptions = {}): Promise<{
     };
   }
 
+  function normalizePath(p: string): string {
+    return p.length > 1 ? p.replace(/\/+$/, '') || '/' : p;
+  }
+
   function metaForRequest(req: express.Request): PageMeta {
     const baseDesc =
       'A free Pinterest-style visual discovery and mood-board tool for over 11,000 public-domain museum paintings for designers, creators, and art lovers. No ads, no AI-generated images.';
-    // Use pathname only so query params (?token=..., ?source=...) never leak into canonical or og:url.
-    const fullUrl = `${siteOrigin}${req.path}`;
+    const cleanPath = normalizePath(req.path);
+    // Use normalized pathname only so query params (?token=..., ?source=...) never leak into canonical or og:url.
+    const fullUrl = `${siteOrigin}${cleanPath}`;
 
-    const boardMatch = /^\/b\/([A-Za-z0-9_-]+)$/.exec(req.path);
+    const boardMatch = /^\/b\/([A-Za-z0-9_-]+)$/.exec(cleanPath);
     if (boardMatch) {
       const board = repo.getSharedBoard(boardMatch[1]);
       if (board) {
@@ -283,7 +288,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       }
     }
 
-    const curatedMatch = /^\/boards\/curated\/([a-z0-9-]+)$/.exec(req.path);
+    const curatedMatch = /^\/boards\/curated\/([a-z0-9-]+)$/.exec(cleanPath);
     if (curatedMatch) {
       const board = pool.getCurated(curatedMatch[1]);
       if (board) {
@@ -296,7 +301,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       }
     }
 
-    const paintingMatch = /^\/p\/([^/]+)$/.exec(req.path);
+    const paintingMatch = /^\/p\/([^/]+)$/.exec(cleanPath);
     if (paintingMatch) {
       const file = safeDecode(paintingMatch[1]);
       const p = pool.get(file);
@@ -310,7 +315,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       }
     }
 
-    const tasteMatch = /^\/t\/([A-Za-z0-9_-]+)$/.exec(req.path);
+    const tasteMatch = /^\/t\/([A-Za-z0-9_-]+)$/.exec(cleanPath);
     if (tasteMatch) {
       const card = repo.getTasteCard(tasteMatch[1]);
       if (card) {
@@ -326,7 +331,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       }
     }
 
-    const profileMatch = /^\/u\/([a-z0-9_-]+)$/i.exec(req.path);
+    const profileMatch = /^\/u\/([a-z0-9_-]+)$/i.exec(cleanPath);
     if (profileMatch) {
       const profile = repo.getPublicProfile(profileMatch[1]);
       if (profile) {
@@ -352,9 +357,14 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       }
     }
 
-    if (req.path === '/swipe' || req.path === '/boards/swipe') {
+    if (cleanPath === '/swipe' || cleanPath === '/boards/swipe') {
       const count = pool.count();
-      const approx = count >= 1000 ? `${(Math.floor(count / 1000) * 1000).toLocaleString('en-US')}+` : 'over 11,000';
+      const approx =
+        count >= 1000
+          ? `${(Math.floor(count / 1000) * 1000).toLocaleString('en-US')}+`
+          : count > 0
+            ? count.toLocaleString('en-US')
+            : 'over 11,000';
       return {
         title: 'Discover Your Taste in Art, Taste Test · Tessarum Boards',
         description: `Swipe through ${approx} public-domain museum paintings. After 10 likes, get your art taste card and see the paintings closest to your taste. Free, no sign-up.`,
@@ -365,7 +375,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       };
     }
 
-    if (req.path === '/boards/about') {
+    if (cleanPath === '/boards/about') {
       return {
         title: 'About, Tessarum Boards',
         description: baseDesc,
@@ -376,7 +386,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       };
     }
 
-    if (req.path === '/boards/reset-password') {
+    if (cleanPath === '/boards/reset-password') {
       return {
         title: 'Reset password, Tessarum Boards',
         description: 'Choose a new password for your Tessarum Boards account.',
@@ -407,14 +417,15 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 
   // SPA entry routes
   app.get(['/boards', '/boards/*', '/swipe', '/b/:code', '/t/:code', '/p/:file', '/u/:handle'], (req, res) => {
+    const cleanPath = normalizePath(req.path);
     const html = injectMeta(readTemplate(), metaForRequest(req));
-    res.setHeader('Cache-Control', req.path === '/boards/reset-password' ? 'no-store' : 'no-cache');
+    res.setHeader('Cache-Control', cleanPath === '/boards/reset-password' ? 'no-store' : 'no-cache');
     if (
-      req.path.startsWith('/b/') ||
-      req.path.startsWith('/t/') ||
-      req.path.startsWith('/boards/board/') ||
-      req.path === '/boards/saved' ||
-      req.path === '/boards/reset-password'
+      cleanPath.startsWith('/b/') ||
+      cleanPath.startsWith('/t/') ||
+      cleanPath.startsWith('/boards/board/') ||
+      cleanPath === '/boards/saved' ||
+      cleanPath === '/boards/reset-password'
     ) {
       res.setHeader('X-Robots-Tag', 'noindex');
     }

@@ -33,6 +33,17 @@ Text and artist search work out of the box. To enable visual mood/subject search
 1. Download the OpenCLIP `ViT-B-16` (`laion2b_s34b_b88k`) text encoder ONNX file into `./data/models/clip-text.onnx` (for example `text_model_batch.onnx` from `recallapp/CLIP-ViT-B-16-laion2B-s34B-b88K` on Hugging Face).
 2. Build `./data/embeds512.bin` aligned with `images/swipe/index.json` using `scripts/build-clip-index.py`.
 
+## Adding a museum
+
+Schools & styles on the Taste Card come from a hand-made artist list in `src/lib/styles.ts`, because museum data has no style field. **After adding a museum to `images/swipe/index.json`, place its new artists in that list:**
+
+```bash
+yarn styles:missing                 # label coverage per museum
+yarn styles:missing "Rijksmuseum"   # that museum's artists without a style, most paintings first
+```
+
+Use only established school and style names, and leave an artist out when sources disagree.
+
 ## Managing Featured boards
 
 Public boards appear immediately on their owner's profile (`/u/<handle>`). To feature selected public boards on `Explore -> Curated boards`:

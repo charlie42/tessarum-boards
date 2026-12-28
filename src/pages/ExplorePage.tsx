@@ -44,6 +44,7 @@ export function ExplorePage() {
   const location = useLocation();
   const query = params.get('q') ?? '';
   const similarArtist = params.get('similar') ?? '';
+  const selectedStyle = params.get('style') ?? '';
   const tab = params.get('tab') === 'boards' ? 'boards' : 'wall';
 
   const [inputValue, setInputValue] = useState(query);
@@ -55,7 +56,7 @@ export function ExplorePage() {
   const [visualRows, setVisualRows] = useState<number[]>([]);
   const [visualLoading, setVisualLoading] = useState(false);
   const [visualForQuery, setVisualForQuery] = useState('');
-  const [searchMode, setSearchMode] = useState<'auto' | 'visual' | 'text'>('auto');
+  const [searchMode, setSearchMode] = useState<'auto' | 'visual' | 'text' | 'style'>('auto');
   const [introDismissed, setIntroDismissed] = useState<boolean>(readIntroDismissed);
 
   const takenRef = useRef<Set<number>>(new Set(exploreCacheRef.current?.taken ?? []));
@@ -90,12 +91,12 @@ export function ExplorePage() {
   // Restore scroll position when returning to a cached Explore wall.
   useEffect(() => {
     if (restoredScrollRef.current) return;
-    if (tab === 'wall' && !query && !similarArtist && exploreCacheRef.current?.scrollY) {
+    if (tab === 'wall' && !query && !similarArtist && !selectedStyle && exploreCacheRef.current?.scrollY) {
       restoredScrollRef.current = true;
       const y = exploreCacheRef.current.scrollY;
       requestAnimationFrame(() => window.scrollTo({ top: y }));
     }
-  }, [tab, query, similarArtist, exploreCacheRef]);
+  }, [tab, query, similarArtist, selectedStyle, exploreCacheRef]);
 
   // Persist wall entries & scroll position in memory so Back from a painting returns cleanly.
   useEffect(() => {
@@ -110,7 +111,7 @@ export function ExplorePage() {
       }
     };
     const onScroll = () => {
-      if (tab === 'wall' && !query && !similarArtist && exploreCacheRef.current) {
+      if (tab === 'wall' && !query && !similarArtist && !selectedStyle && exploreCacheRef.current) {
         exploreCacheRef.current.scrollY = window.scrollY;
       }
     };
@@ -118,9 +119,9 @@ export function ExplorePage() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       window.removeEventListener('scroll', onScroll);
-      if (tab === 'wall' && !query && !similarArtist) saveCache();
+      if (tab === 'wall' && !query && !similarArtist && !selectedStyle) saveCache();
     };
-  }, [feedEntries, tab, query, similarArtist, exploreCacheRef]);
+  }, [feedEntries, tab, query, similarArtist, selectedStyle, exploreCacheRef]);
 
   // Fetch curated & featured boards once when switching to that tab.
   useEffect(() => {
@@ -188,10 +189,10 @@ export function ExplorePage() {
   }
 
   useEffect(() => {
-    if (tab === 'wall' && !query && !similarArtist && feedEntries.length === 0 && taste && state) {
+    if (tab === 'wall' && !query && !similarArtist && !selectedStyle && feedEntries.length === 0 && taste && state) {
       loadMoreFeed();
     }
-  }, [tab, query, similarArtist, feedEntries.length, taste, state, loadMoreFeed]);
+  }, [tab, query, similarArtist, selectedStyle, feedEntries.length, taste, state, loadMoreFeed]);
 
   const textResult = useMemo(() => {
     if (!search || !query.trim()) return null;
@@ -201,7 +202,7 @@ export function ExplorePage() {
   // Debounced CLIP visual search for moods, colors, and scenes ("dark floral", "stormy sea").
   useEffect(() => {
     const trimmed = query.trim();
-    if (!trimmed || trimmed.length < 2 || similarArtist) {
+    if (!trimmed || trimmed.length < 2 || similarArtist || selectedStyle) {
       setVisualRows([]);
       setVisualForQuery('');
       setVisualLoading(false);
@@ -225,7 +226,13 @@ export function ExplorePage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, similarArtist]);
+  }, [query, similarArtist, selectedStyle]);
+
+  const styleEntries = useMemo<WallEntry[]>(() => {
+    if (!selectedStyle || !search) return [];
+    const rows = search.rowsByStyle(selectedStyle, 160);
+    return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
+  }, [selectedStyle, search, paintings]);
 
   const similarEntries = useMemo<WallEntry[]>(() => {
     if (!similarArtist || !search || !taste || !state) return [];
@@ -237,19 +244,27 @@ export function ExplorePage() {
     return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
   }, [similarArtist, search, taste, state, paintings]);
 
-  // Decide whether visual CLIP results or exact artist/title results lead for this query.
-  const activeSearchKind: 'visual' | 'text' = useMemo(() => {
+  // Decide whether visual CLIP, school/style, or exact artist/title results lead for this query.
+  // Multi-word school names ("danish golden age") lead with school/style; single-word terms that
+  // double as visual subjects ("gothic", "romanticism") keep CLIP visual first while offering pills.
+  const activeSearchKind: 'visual' | 'text' | 'style' = useMemo(() => {
     if (searchMode !== 'auto') return searchMode;
     if (textResult?.isArtistQuery) return 'text';
+    const hasStyle = Boolean(textResult?.style && textResult.styleRows.length > 0);
+    const isMultiWordStyle = hasStyle && query.trim().includes(' ');
+    if (isMultiWordStyle) return 'style';
     if (visualRows.length > 0 && visualForQuery === query.trim()) return 'visual';
+    if (hasStyle) return 'style';
     return 'text';
-  }, [searchMode, textResult?.isArtistQuery, visualRows.length, visualForQuery, query]);
+  }, [searchMode, textResult?.isArtistQuery, textResult?.style, textResult?.styleRows.length, visualRows.length, visualForQuery, query]);
 
   const searchEntries = useMemo<WallEntry[]>(() => {
     const rows =
       activeSearchKind === 'visual' && visualForQuery === query.trim()
         ? visualRows
-        : (textResult?.rows ?? []);
+        : activeSearchKind === 'style'
+          ? (textResult?.styleRows ?? [])
+          : (textResult?.rows ?? []);
     return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
   }, [activeSearchKind, visualForQuery, query, visualRows, textResult, paintings]);
 
@@ -263,6 +278,7 @@ export function ExplorePage() {
           const curQ = prev.get('q') ?? '';
           const p = new URLSearchParams(prev);
           p.delete('similar');
+          p.delete('style');
           if (nextUrlQ) {
             p.set('q', nextUrlQ);
             p.delete('tab');
@@ -272,6 +288,7 @@ export function ExplorePage() {
           if (
             (p.get('q') ?? '') === curQ &&
             p.get('similar') === prev.get('similar') &&
+            p.get('style') === prev.get('style') &&
             p.get('tab') === prev.get('tab')
           ) {
             return prev;
@@ -330,11 +347,12 @@ export function ExplorePage() {
     }
   }, [hasInteracted]);
 
-  const isSearching = Boolean(query.trim() || similarArtist);
+  const isSearching = Boolean(query.trim() || similarArtist || selectedStyle);
   const showIntro =
     Boolean(state) && !introDismissed && initialActiveRef.current === false && !isSearching && tab === 'wall';
   const hasVisualReady = visualRows.length > 0 && visualForQuery === query.trim();
   const textCount = textResult?.rows.length ?? 0;
+  const styleCount = textResult?.styleRows.length ?? 0;
   const approxCount =
     paintings.length >= 1000
       ? `${(Math.floor(paintings.length / 1000) * 1000).toLocaleString()}+`
@@ -353,7 +371,7 @@ export function ExplorePage() {
             <p className="explore-intro__text">
               Free Pinterest-style mood boards for {approxCount} public-domain museum paintings. No ads, no account
               needed. As you save paintings, the feed adapts to your taste. A{' '}
-              <Link className="inline-link explore-intro__link" to="/boards/swipe">
+              <Link className="inline-link explore-intro__link" to="/swipe">
                 1&#8209;min taste test
               </Link>{' '}
               personalizes your feed from the start.
@@ -385,7 +403,7 @@ export function ExplorePage() {
               }
             }}
           />
-          {(inputValue || similarArtist) && (
+          {(inputValue || similarArtist || selectedStyle) && (
             <button className="search-box__clear" type="button" aria-label="Clear search" onClick={clearSearch}>
               <X size={16} />
             </button>
@@ -434,7 +452,7 @@ export function ExplorePage() {
                     <span className="explore-bar__sep" aria-hidden="true">·</span>
                   </>
                 )}
-                <Link className="explore-taste-link" to="/boards/swipe">
+                <Link className="explore-taste-link" to="/swipe">
                   {swipeLikes >= 10 ? 'Refine in taste test' : '1-min taste test'} <ArrowRight size={14} />
                 </Link>
               </div>
@@ -467,7 +485,36 @@ export function ExplorePage() {
         )}
       </div>
 
-      {similarArtist ? (
+      {selectedStyle ? (
+        <>
+          <div className="search-summary">
+            <span>
+              {styleEntries.length > 0 ? (
+                <>
+                  {styleEntries.length}
+                  {styleEntries.length >= 160 ? '+' : ''} paintings in <strong>{selectedStyle}</strong>
+                </>
+              ) : (
+                <>No paintings found in <strong>{selectedStyle}</strong>.</>
+              )}
+            </span>
+            <div className="search-summary__actions">
+              <button className="text-link" type="button" onClick={() => setSearchQuery(selectedStyle)}>
+                Search visually
+              </button>
+              <button className="text-link" type="button" onClick={clearSearch}>
+                Back to Explore
+              </button>
+            </div>
+          </div>
+          {styleEntries.length > 0 && (
+            <MasonryWall
+              entries={styleEntries}
+              renderCard={entry => <PaintingCard painting={entry.painting} />}
+            />
+          )}
+        </>
+      ) : similarArtist ? (
         <>
           <div className="search-summary">
             <span>
@@ -497,26 +544,41 @@ export function ExplorePage() {
                   ? `No paintings found for “${query.trim()}”.`
                   : activeSearchKind === 'visual'
                     ? `Visual matches for “${query.trim()}”`
-                    : `${searchEntries.length}${searchEntries.length >= 160 ? '+' : ''} artist & title matches for “${query.trim()}”`}
+                    : activeSearchKind === 'style' && textResult?.style
+                      ? `${searchEntries.length}${searchEntries.length >= 160 ? '+' : ''} paintings in ${textResult.style}`
+                      : `${searchEntries.length}${searchEntries.length >= 160 ? '+' : ''} artist & title matches for “${query.trim()}”`}
             </span>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              {hasVisualReady && textCount > 0 && (
+              {Number(hasVisualReady) + Number(styleCount > 0) + Number(textCount > 0) > 1 && (
                 <>
-                  <button
-                    type="button"
-                    className={`pill${activeSearchKind === 'visual' ? ' is-active' : ''}`}
-                    onClick={() => setSearchMode('visual')}
-                  >
-                    Visual match
-                  </button>
-                  <button
-                    type="button"
-                    className={`pill${activeSearchKind === 'text' ? ' is-active' : ''}`}
-                    onClick={() => setSearchMode('text')}
-                  >
-                    Title &amp; artist ({textCount})
-                  </button>
+                  {hasVisualReady && (
+                    <button
+                      type="button"
+                      className={`pill${activeSearchKind === 'visual' ? ' is-active' : ''}`}
+                      onClick={() => setSearchMode('visual')}
+                    >
+                      Visual match
+                    </button>
+                  )}
+                  {styleCount > 0 && textResult?.style && (
+                    <button
+                      type="button"
+                      className={`pill${activeSearchKind === 'style' ? ' is-active' : ''}`}
+                      onClick={() => setSearchMode('style')}
+                    >
+                      School &amp; style ({styleCount})
+                    </button>
+                  )}
+                  {textCount > 0 && (
+                    <button
+                      type="button"
+                      className={`pill${activeSearchKind === 'text' ? ' is-active' : ''}`}
+                      onClick={() => setSearchMode('text')}
+                    >
+                      Title &amp; artist ({textCount})
+                    </button>
+                  )}
                 </>
               )}
               <button className="text-link" type="button" onClick={clearSearch}>

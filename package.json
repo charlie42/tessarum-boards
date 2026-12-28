@@ -15,6 +15,7 @@
     "verify": "yarn typecheck && yarn test && yarn build",
     "feature": "tsx server/feature-board.ts",
     "import-legacy": "tsx server/import-legacy-boards.ts",
+    "styles:missing": "tsx scripts/missing-styles.ts",
     "sample-data": "tsx scripts/make-sample-data.ts"
   },
   "dependencies": {

@@ -7,6 +7,7 @@ import {
   swapTasteCardTile,
   type TasteProfile
 } from '../lib/tasteCard';
+import { topStyles } from '../lib/styles';
 import type { Painting } from '../lib/types';
 import { ShareCardModal } from './ShareCardModal';
 
@@ -98,7 +99,8 @@ export function TasteCardView({
     return {
       ...profile,
       paintings: displayedPaintings,
-      likedArtists: extractCardArtists(displayedPaintings, profile.swapCandidates)
+      likedArtists: extractCardArtists(displayedPaintings, profile.swapCandidates),
+      styles: topStyles(displayedPaintings)
     };
   }, [isCustomized, profile, displayedPaintings]);
 
@@ -229,6 +231,19 @@ export function TasteCardView({
             {activeProfile.likedArtists.map(artist => (
               <Link key={artist} to={`/boards?q=${encodeURIComponent(artist)}`}>
                 {artist}
+              </Link>
+            ))}
+          </p>
+        </>
+      )}
+
+      {activeProfile.styles.length > 0 && (
+        <>
+          <p className="taste-card__label">Schools &amp; styles</p>
+          <p className="taste-card__artists">
+            {activeProfile.styles.map(style => (
+              <Link key={style} to={`/boards?style=${encodeURIComponent(style)}`}>
+                {style}
               </Link>
             ))}
           </p>
