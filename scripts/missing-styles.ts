@@ -11,12 +11,14 @@ const indexPath = path.resolve(process.env.IMAGES_DIR ?? './images', 'swipe', 'i
 const { items } = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as RawIndex;
 
 const museums = new Map<string, { total: number; missing: Map<string, number> }>();
-for (const [, , artist, date, museum] of items) {
+for (const [file, , artist, date, credit] of items) {
+  // Some credits end in the catalogue number: "Cleveland Museum of Art, 1930.197.a".
+  const museum = credit.replace(/,\s*[A-Z.\s]*\d.*$/, '');
   if (filter && !museum.toLowerCase().includes(filter)) continue;
   const entry = museums.get(museum) ?? { total: 0, missing: new Map<string, number>() };
   museums.set(museum, entry);
   entry.total += 1;
-  if (!styleOf({ artist, date })) {
+  if (!styleOf({ artist, date, file })) {
     const name = artist || '(no artist)';
     entry.missing.set(name, (entry.missing.get(name) ?? 0) + 1);
   }

@@ -88,11 +88,14 @@ export function TasteCardPage() {
         </div>
 
         {palette.length > 0 && (
-          <div className="taste-card__palette" aria-label="Color palette">
-            {palette.map((hex, idx) => (
-              <span key={`${hex}-${idx}`} style={{ background: hex }} title={hex} />
-            ))}
-          </div>
+          <>
+            <p className="taste-card__label">Color palette</p>
+            <div className="taste-card__palette">
+              {palette.map((hex, idx) => (
+                <span key={`${hex}-${idx}`} style={{ background: hex }} title={hex} />
+              ))}
+            </div>
+          </>
         )}
 
         {card.artists.length > 0 && (

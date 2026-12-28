@@ -245,6 +245,24 @@ describe('Schools & styles', () => {
     expect(style('Unknown artist, Northern Netherlands', '1750–1800')).toBeNull();
   });
 
+  it('keeps labels to the years a movement covers', () => {
+    expect(style('André Derain', '1906')).toBe('Fauvism');
+    expect(style('André Derain', '1923-1927')).toBeNull();
+    expect(style('Henri Matisse')).toBeNull();
+    expect(style('Frans Hals', '1800–1878')).toBeNull();
+    expect(style('Frans Hals')).toBe('Dutch Golden Age');
+    expect(style('George Inness', 'c. 1856')).toBeNull();
+    expect(style('George Inness', '1891')).toBe('Tonalism');
+  });
+
+  it('does not mix up namesakes, prints, or works the museum calls an imitation', () => {
+    expect(style('Frans van Mieris (I)', '1660')).toBe('Dutch Golden Age');
+    expect(style('Frans van Mieris (II)', '1715')).toBeNull();
+    expect(style('Unknown (China, Ming dynasty (1368–1644))')).toBe('Chinese Woodblock Prints');
+    expect(style('Rembrandt van Rijn and Workshop (Probably Govaert Flinck)')).toBe('Dutch Golden Age');
+    expect(styleOf({ file: 'cle-1916-1036.jpg', artist: 'Joseph Mallord William Turner', date: 'after 1846' })).toBeNull();
+  });
+
   it('ranks the most common styles first', () => {
     const works = ['Claude Monet', 'Christen Købke', 'Wilhelm Bendz', 'Nobody'].map(artist => ({ artist, date: '' }));
     expect(topStyles(works)).toEqual(['Danish Golden Age', 'Impressionism']);

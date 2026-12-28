@@ -45,6 +45,7 @@ export function ExplorePage() {
   const query = params.get('q') ?? '';
   const similarArtist = params.get('similar') ?? '';
   const selectedStyle = params.get('style') ?? '';
+  const wantsVisual = params.get('mode') === 'visual';
   const tab = params.get('tab') === 'boards' ? 'boards' : 'wall';
 
   const [inputValue, setInputValue] = useState(query);
@@ -78,7 +79,7 @@ export function ExplorePage() {
   useEffect(() => cancelPendingSearch, [cancelPendingSearch]);
 
   useEffect(() => {
-    setSearchMode('auto');
+    setSearchMode(wantsVisual ? 'visual' : 'auto');
     const syncId = (location.state as { searchSyncId?: number } | null)?.searchSyncId;
     if (typeof syncId === 'number' && syncId >= minSyncIdRef.current) {
       return;
@@ -86,7 +87,7 @@ export function ExplorePage() {
     minSyncIdRef.current = ++syncSeqRef.current;
     cancelPendingSearch();
     setInputValue(query);
-  }, [query, location.key, location.state, cancelPendingSearch]);
+  }, [query, wantsVisual, location.key, location.state, cancelPendingSearch]);
 
   // Restore scroll position when returning to a cached Explore wall.
   useEffect(() => {
@@ -269,7 +270,7 @@ export function ExplorePage() {
   }, [activeSearchKind, visualForQuery, query, visualRows, textResult, paintings]);
 
   const commitSearchQuery = useCallback(
-    (next: string) => {
+    (next: string, mode?: 'visual') => {
       cancelPendingSearch();
       const nextUrlQ = next.trim() ? next : '';
       const syncId = ++syncSeqRef.current;
@@ -279,6 +280,8 @@ export function ExplorePage() {
           const p = new URLSearchParams(prev);
           p.delete('similar');
           p.delete('style');
+          if (mode && nextUrlQ) p.set('mode', mode);
+          else p.delete('mode');
           if (nextUrlQ) {
             p.set('q', nextUrlQ);
             p.delete('tab');
@@ -289,6 +292,7 @@ export function ExplorePage() {
             (p.get('q') ?? '') === curQ &&
             p.get('similar') === prev.get('similar') &&
             p.get('style') === prev.get('style') &&
+            p.get('mode') === prev.get('mode') &&
             p.get('tab') === prev.get('tab')
           ) {
             return prev;
@@ -310,9 +314,9 @@ export function ExplorePage() {
     }, 120);
   }
 
-  function setSearchQuery(next: string) {
+  function setSearchQuery(next: string, mode?: 'visual') {
     setInputValue(next);
-    commitSearchQuery(next);
+    commitSearchQuery(next, mode);
   }
 
   function openSimilarToArtist(artistName: string) {
@@ -499,7 +503,7 @@ export function ExplorePage() {
               )}
             </span>
             <div className="search-summary__actions">
-              <button className="text-link" type="button" onClick={() => setSearchQuery(selectedStyle)}>
+              <button className="text-link" type="button" onClick={() => setSearchQuery(selectedStyle, 'visual')}>
                 Search visually
               </button>
               <button className="text-link" type="button" onClick={clearSearch}>

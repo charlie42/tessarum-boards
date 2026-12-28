@@ -384,7 +384,7 @@ export async function renderTasteCardPng(
   const gap = 16;
   const gridW = W - pad * 2;
   const tileW = Math.floor((gridW - gap * (cols - 1)) / cols);
-  const tileH = isStory ? 356 : 384;
+  const tileH = isStory ? 348 : 384;
 
   const eyebrowY = isStory ? 224 : 74;
   const topY = isStory ? 264 : 108;
@@ -423,7 +423,14 @@ export async function renderTasteCardPng(
   }
 
   const gridBottom = topY + rows * tileH + (rows - 1) * gap;
-  const barY = gridBottom + (isStory ? 32 : 30);
+  const paletteLabelY = gridBottom + (isStory ? 40 : 38);
+  ctx.fillStyle = '#a5a29b';
+  ctx.font = `500 ${isStory ? 17 : 15}px "Sometype Mono", ui-monospace, monospace`;
+  setLetterSpacing(ctx, '3px');
+  ctx.fillText('COLOR PALETTE', pad, paletteLabelY);
+  setLetterSpacing(ctx, '0px');
+
+  const barY = paletteLabelY + 16;
   const barH = 18;
   const swatches = palette.length ? palette : ['#393b3f', '#605c52', '#897d69', '#5e6b70', '#a99e8a'];
   const swW = gridW / swatches.length;
