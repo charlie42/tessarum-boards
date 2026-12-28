@@ -373,12 +373,12 @@ export function ExplorePage() {
         {showIntro && (
           <div className="explore-intro">
             <p className="explore-intro__text">
-              Free Pinterest-style mood boards for {approxCount} public-domain museum paintings. No ads, no account
-              needed. As you save paintings, the feed adapts to your taste. A{' '}
+              {approxCount} public-domain museum paintings. No ads, no AI art, no account needed. Search by mood or
+              artist, save works to boards as the wall adapts to your taste, or take the{' '}
               <Link className="inline-link explore-intro__link" to="/swipe">
                 1&#8209;min taste test
-              </Link>{' '}
-              personalizes your feed from the start.
+              </Link>
+              .
             </p>
             <button
               className="explore-intro__dismiss"
