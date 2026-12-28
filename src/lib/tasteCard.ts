@@ -362,7 +362,7 @@ export async function renderTasteCardPng(
   });
   if (profile.eraLabel) columns.push({ label: 'ERA', width: eraW, lines: [profile.eraLabel] });
 
-  let y = ruleY - 46;
+  let y = ruleY - 68;
   if (columns.length > 0) {
     const firstLineY = y - (Math.max(...columns.map(c => c.lines.length)) - 1) * lineH;
     const labelY = firstLineY - 38;

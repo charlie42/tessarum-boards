@@ -164,9 +164,7 @@ export function TasteCardView({
 
   return (
     <section className="taste-card" aria-label="Your Taste Card">
-      <p className="taste-card__eyebrow">
-        My taste in painting · Explore wall tuned to your {activeProfile.totalLikes} likes
-      </p>
+      <p className="taste-card__eyebrow">My taste in painting</p>
 
       {canSwap && (
         <div className="taste-card__hint-row">
