@@ -100,7 +100,7 @@ export function layoutMosaic(aspects: number[], area: Rect, gap: number): Rect[]
   });
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
+export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -110,7 +110,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-async function loadPainting(file: string): Promise<HTMLImageElement | null> {
+export async function loadPainting(file: string): Promise<HTMLImageElement | null> {
   const name = encodeURIComponent(file);
   try {
     return await loadImage(`/images/swipe/${name}`);
@@ -131,7 +131,7 @@ async function loadPaintings(files: string[]): Promise<HTMLImageElement[]> {
   return images;
 }
 
-function setLetterSpacing(ctx: CanvasRenderingContext2D, value: string) {
+export function setLetterSpacing(ctx: CanvasRenderingContext2D, value: string) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = value;
 }
 
@@ -142,7 +142,7 @@ function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return `${chars.join('').trimEnd()}…`;
 }
 
-function wrapTitle(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+export function wrapTitle(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   while (words.length > 0 && lines.length < maxLines - 1) {
@@ -154,7 +154,7 @@ function wrapTitle(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return lines.map(line => ellipsize(ctx, line, maxWidth));
 }
 
-function drawRule(ctx: CanvasRenderingContext2D, x1: number, x2: number, y: number) {
+export function drawRule(ctx: CanvasRenderingContext2D, x1: number, x2: number, y: number) {
   ctx.strokeStyle = 'rgba(237, 234, 227, 0.16)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -163,7 +163,7 @@ function drawRule(ctx: CanvasRenderingContext2D, x1: number, x2: number, y: numb
   ctx.stroke();
 }
 
-function drawPainting(ctx: CanvasRenderingContext2D, img: HTMLImageElement, rect: Rect, frameOffset: number) {
+export function drawPainting(ctx: CanvasRenderingContext2D, img: HTMLImageElement, rect: Rect, frameOffset: number) {
   const { x, y, w, h } = rect;
   const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
   const sw = w / scale;

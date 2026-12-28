@@ -1,6 +1,8 @@
 import { ArrowRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { TasteCardDetails } from '../components/TasteCardDetails';
+import { TasteMosaic } from '../components/TasteMosaic';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { extractPalette } from '../lib/tasteCard';
@@ -79,52 +81,16 @@ export function TasteCardPage() {
           )}
         </p>
 
-        <div className="taste-card__grid">
-          {works.map(p => (
-            <Link key={p.file} to={`/p/${encodeURIComponent(p.file)}`} className="taste-card__tile">
+        <TasteMosaic
+          paintings={works}
+          renderTile={(p, _slotIdx, style) => (
+            <Link key={p.file} to={`/p/${encodeURIComponent(p.file)}`} className="taste-card__tile" style={style}>
               <img src={`/images/swipe-wall/${p.file}`} alt={p.title} />
             </Link>
-          ))}
-        </div>
+          )}
+        />
 
-        {palette.length > 0 && (
-          <>
-            <p className="taste-card__label">Color palette</p>
-            <div className="taste-card__palette">
-              {palette.map((hex, idx) => (
-                <span key={`${hex}-${idx}`} style={{ background: hex }} title={hex} />
-              ))}
-            </div>
-          </>
-        )}
-
-        {card.artists.length > 0 && (
-          <>
-            <p className="taste-card__label">Artists</p>
-            <p className="taste-card__artists">
-              {card.artists.map(artist => (
-                <Link key={artist} to={`/boards?q=${encodeURIComponent(artist)}`}>
-                  {artist}
-                </Link>
-              ))}
-            </p>
-          </>
-        )}
-
-        {styles.length > 0 && (
-          <>
-            <p className="taste-card__label">Schools &amp; styles</p>
-            <p className="taste-card__artists">
-              {styles.map(style => (
-                <Link key={style} to={`/boards?style=${encodeURIComponent(style)}`}>
-                  {style}
-                </Link>
-              ))}
-            </p>
-          </>
-        )}
-
-        {card.eraLabel && <p className="taste-card__meta">{card.eraLabel}</p>}
+        <TasteCardDetails palette={palette} artists={card.artists} styles={styles} eraLabel={card.eraLabel} />
 
         <div className="taste-card__actions">
           <Link className="btn" to="/swipe">

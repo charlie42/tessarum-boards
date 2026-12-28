@@ -10,6 +10,7 @@ import {
   decodeFeatures,
   decodeLookalikes
 } from '../src/lib/taste';
+import { countNearMisses, layoutTasteWall } from '../src/lib/tasteWall';
 import { buildTasteProfile, extractCardArtists, swapTasteCardTile } from '../src/lib/tasteCard';
 import { styleOf, topStyles } from '../src/lib/styles';
 import type { Painting, RawIndex } from '../src/lib/types';
@@ -277,5 +278,32 @@ describe('Schools & styles', () => {
   it('ranks the most common styles first', () => {
     const works = ['Claude Monet', 'Christen Købke', 'Wilhelm Bendz', 'Nobody'].map(artist => ({ artist, date: '' }));
     expect(topStyles(works)).toEqual(['Danish Golden Age', 'Impressionism']);
+  });
+});
+
+describe('Taste Card mosaic', () => {
+  it('keeps every painting in its own proportions, inside the box, without overlaps', () => {
+    for (const aspects of [[1.3, 1.2, 0.76, 1.4, 1.36, 1.1], [4.2, 0.35, 1, 0.7, 2.4, 0.5], [0.7]]) {
+      for (const target of [0.8, 1.25]) {
+        const { aspect, tiles } = layoutTasteWall(aspects, target, 0.014);
+        expect(tiles).toHaveLength(aspects.length);
+        tiles.forEach((t, i) => {
+          expect(Math.abs(((t.w / t.h) * aspect) / aspects[i] - 1)).toBeLessThan(0.01);
+          expect(Math.min(t.x, t.y)).toBeGreaterThanOrEqual(0);
+          expect(Math.max(t.x + t.w, t.y + t.h)).toBeLessThanOrEqual(1 + 1e-9);
+          for (const o of tiles.slice(i + 1)) {
+            const apart = t.x + t.w < o.x || o.x + o.w < t.x || t.y + t.h < o.y || o.y + o.h < t.y;
+            expect(apart).toBe(true);
+          }
+        });
+      }
+    }
+  });
+
+  it('avoids gaps that nearly line up', () => {
+    // Two portraits over two landscapes used to leave seams a few pixels apart.
+    const { aspect, tiles } = layoutTasteWall([0.81, 0.8, 1.4, 1.25, 0.76, 0.78], 1.4, 0.014);
+    const square = tiles.map(t => ({ ...t, y: t.y / aspect, h: t.h / aspect }));
+    expect(countNearMisses(square, 0.014)).toBe(0);
   });
 });

@@ -1,5 +1,7 @@
+import { drawPainting, drawRule, loadImage, loadPainting, setLetterSpacing, wrapTitle } from './boardPoster';
 import { cosine, SWIPE_TARGET_YES, type FeatureSpace, type SwipeScorer } from './taste';
 import { topStyles } from './styles';
+import { layoutTasteWall, MAX_TRIM } from './tasteWall';
 import type { Painting } from './types';
 
 export interface TasteProfile {
@@ -208,16 +210,6 @@ export function buildTasteProfile(
   };
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
-}
-
 function rgbToHex(r: number, g: number, b: number): string {
   const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
   return (
@@ -296,61 +288,6 @@ export async function extractPalette(urls: string[]): Promise<string[]> {
 
 export type TasteCardFormat = 'story' | 'post';
 
-function drawWrappedList(
-  ctx: CanvasRenderingContext2D,
-  items: string[],
-  x: number,
-  startY: number,
-  maxWidth: number,
-  lineHeight: number,
-  maxItems = 4,
-  maxLines = 2
-): number {
-  const sep = '  ·  ';
-  const lines: string[] = [];
-  let current = '';
-
-  for (const name of items.slice(0, maxItems)) {
-    const candidate = current ? `${current}${sep}${name}` : name;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else if (!current) {
-      lines.push(name);
-      if (lines.length === maxLines) break;
-    } else {
-      lines.push(current);
-      if (lines.length === maxLines) {
-        current = '';
-        break;
-      }
-      current = name;
-    }
-  }
-  if (current && lines.length < maxLines) lines.push(current);
-
-  let y = startY;
-  for (const line of lines) {
-    ctx.fillText(line, x, y, maxWidth);
-    y += lineHeight;
-  }
-  return y;
-}
-
-function setLetterSpacing(ctx: CanvasRenderingContext2D, value: string) {
-  const withSpacing = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
-  if ('letterSpacing' in withSpacing) {
-    withSpacing.letterSpacing = value;
-  }
-}
-
-async function loadBestTileImage(file: string): Promise<HTMLImageElement> {
-  try {
-    return await loadImage(`/images/swipe/${file}`);
-  } catch {
-    return loadImage(`/images/swipe-wall/${file}`);
-  }
-}
-
 // Renders a museum-catalog style Taste Card PNG:
 // - 'story': 1080x1920 (9:16) full-screen for Instagram Stories, with top/bottom safe zones
 // - 'post':  1080x1350 (4:5) portrait for Instagram Feed, X, Tumblr, and Reddit
@@ -359,139 +296,132 @@ export async function renderTasteCardPng(
   palette: string[],
   format: TasteCardFormat = 'story'
 ): Promise<Blob> {
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // Proceed with fallback font if FontFaceSet rejects
-    }
-  }
-
   const isStory = format === 'story';
   const W = 1080;
   const H = isStory ? 1920 : 1350;
+  const pad = 64;
+  const innerW = W - pad * 2;
+  const font = (weight: number, size: number) => `${weight} ${size}px "Sometype Mono", ui-monospace, monospace`;
+
+  const names = [...profile.likedArtists, ...profile.styles, profile.eraLabel ?? ''].join(' ');
+  const [images] = await Promise.all([
+    Promise.all(profile.paintings.slice(0, 6).map(p => loadPainting(p.file))),
+    // Ask for the exact faces and glyphs first: `ready` alone does not start a font download.
+    Promise.all([
+      document.fonts.load(font(500, 22), `${names} TESSARUM`),
+      document.fonts.load(font(400, 20), 'tessarum.com/swipe')
+    ])
+      .then(() => document.fonts.ready)
+      .catch(() => undefined) // Proceed with the fallback font
+  ]);
+
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
-
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#232326';
   ctx.fillRect(0, 0, W, H);
 
-  const pad = 64;
-  const cols = isStory ? 2 : 3;
-  const rows = isStory ? 3 : 2;
-  const gap = 16;
-  const gridW = W - pad * 2;
-  const tileW = Math.floor((gridW - gap * (cols - 1)) / cols);
-  const tileH = isStory ? 348 : 384;
+  const drawLabel = (text: string, x: number, y: number) => {
+    ctx.fillStyle = '#a5a29b';
+    ctx.font = font(500, isStory ? 17 : 15);
+    setLetterSpacing(ctx, '3px');
+    ctx.fillText(text, x, y);
+    setLetterSpacing(ctx, '0px');
+  };
 
-  const eyebrowY = isStory ? 224 : 74;
   const topY = isStory ? 264 : 108;
-
   ctx.fillStyle = '#a5a29b';
-  ctx.font = `500 ${isStory ? 20 : 18}px "Sometype Mono", ui-monospace, monospace`;
+  ctx.font = font(500, isStory ? 20 : 18);
   setLetterSpacing(ctx, '3px');
-  ctx.fillText('MY TASTE IN PAINTING', pad, eyebrowY);
+  ctx.fillText('MY TASTE IN PAINTING', pad, isStory ? 224 : 74);
   setLetterSpacing(ctx, '0px');
 
-  const images = await Promise.all(
-    profile.paintings.slice(0, 6).map(p => loadBestTileImage(p.file).catch(() => null))
-  );
-
-  for (let i = 0; i < Math.min(6, profile.paintings.length); i += 1) {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const x = pad + col * (tileW + gap);
-    const y = topY + row * (tileH + gap);
-    ctx.fillStyle = 'rgba(237, 234, 227, 0.05)';
-    ctx.fillRect(x, y, tileW, tileH);
-
-    const img = images[i];
-    if (img) {
-      const scale = Math.max(tileW / img.naturalWidth, tileH / img.naturalHeight);
-      const sw = tileW / scale;
-      const sh = tileH / scale;
-      const sx = (img.naturalWidth - sw) / 2;
-      const sy = (img.naturalHeight - sh) / 2;
-      ctx.drawImage(img, sx, sy, sw, sh, x, y, tileW, tileH);
-    }
-
-    ctx.strokeStyle = 'rgba(237, 234, 227, 0.09)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, tileW - 1, tileH - 1);
-  }
-
-  const gridBottom = topY + rows * tileH + (rows - 1) * gap;
-  const paletteLabelY = gridBottom + (isStory ? 40 : 38);
-  ctx.fillStyle = '#a5a29b';
-  ctx.font = `500 ${isStory ? 17 : 15}px "Sometype Mono", ui-monospace, monospace`;
-  setLetterSpacing(ctx, '3px');
-  ctx.fillText('COLOR PALETTE', pad, paletteLabelY);
-  setLetterSpacing(ctx, '0px');
-
-  const barY = paletteLabelY + 16;
-  const barH = 18;
-  const swatches = palette.length ? palette : ['#393b3f', '#605c52', '#897d69', '#5e6b70', '#a99e8a'];
-  const swW = gridW / swatches.length;
-  swatches.forEach((hex, idx) => {
-    ctx.fillStyle = hex;
-    ctx.fillRect(pad + idx * swW, barY, Math.ceil(swW), barH);
-  });
-
+  // Artists, styles, and era hang in columns above the footer rule. Everything over them is
+  // placed from the bottom up, so the paintings get all the height that is left.
   const ruleY = isStory ? 1668 : H - 94;
   const footY = isStory ? 1716 : H - 50;
+  const factFont = font(500, isStory ? 22 : 20);
+  const lineH = isStory ? 34 : 31;
+  const colGap = 32;
+  ctx.font = factFont;
+  const eraW = profile.eraLabel ? Math.ceil(ctx.measureText(profile.eraLabel).width) : 0;
+  const listsW = innerW - (eraW ? eraW + colGap : 0);
+  const lists = [
+    { label: 'ARTISTS', items: profile.likedArtists, share: 0.53 },
+    { label: 'SCHOOLS & STYLES', items: profile.styles, share: 0.47 }
+  ].filter(list => list.items.length > 0);
+  // A long name runs onto a second, indented line, so it does not read as two names.
+  const indent = ctx.measureText('  ').width;
+  const wrap = (width: number) => (item: string) =>
+    wrapTitle(ctx, item, width - indent, 2).map((line, i) => (i === 0 ? line : `  ${line}`));
+  const columns = lists.map(({ label, items, share }) => {
+    const width = lists.length > 1 ? (listsW - colGap) * share : listsW;
+    return { label, width, lines: items.flatMap(wrap(width)) };
+  });
+  if (profile.eraLabel) columns.push({ label: 'ERA', width: eraW, lines: [profile.eraLabel] });
 
-  let textY = barY + barH + (isStory ? 44 : 42);
-  if (profile.likedArtists.length > 0) {
-    ctx.fillStyle = '#a5a29b';
-    ctx.font = `500 ${isStory ? 17 : 15}px "Sometype Mono", ui-monospace, monospace`;
-    setLetterSpacing(ctx, '3px');
-    ctx.fillText('ARTISTS', pad, textY);
-    setLetterSpacing(ctx, '0px');
-    textY += isStory ? 36 : 34;
-    ctx.fillStyle = '#edeae3';
-    ctx.font = `500 ${isStory ? 24 : 22}px "Sometype Mono", ui-monospace, monospace`;
-    textY = drawWrappedList(ctx, profile.likedArtists, pad, textY, gridW, isStory ? 32 : 30, 4, 2);
-    textY += 12;
+  let y = ruleY - 46;
+  if (columns.length > 0) {
+    const firstLineY = y - (Math.max(...columns.map(c => c.lines.length)) - 1) * lineH;
+    const labelY = firstLineY - 38;
+    let x = pad;
+    for (const { label, width, lines } of columns) {
+      drawLabel(label, x, labelY);
+      ctx.fillStyle = '#edeae3';
+      ctx.font = factFont;
+      lines.forEach((line, i) => ctx.fillText(line, x, firstLineY + i * lineH));
+      x += width + colGap;
+    }
+    y = labelY - 52;
   }
 
-  if (profile.styles.length > 0) {
-    ctx.fillStyle = '#a5a29b';
-    ctx.font = `500 ${isStory ? 17 : 15}px "Sometype Mono", ui-monospace, monospace`;
-    setLetterSpacing(ctx, '3px');
-    ctx.fillText('SCHOOLS & STYLES', pad, textY);
-    setLetterSpacing(ctx, '0px');
-    textY += isStory ? 32 : 30;
-    ctx.fillStyle = '#edeae3';
-    ctx.font = `400 ${isStory ? 20 : 19}px "Sometype Mono", ui-monospace, monospace`;
-    const styleLineH = isStory ? 27 : 26;
-    const maxStyleLines = profile.eraLabel && textY + styleLineH * 2 + 24 > ruleY ? 1 : 2;
-    textY = drawWrappedList(ctx, profile.styles, pad, textY, gridW, styleLineH, 3, maxStyleLines);
-    textY += 8;
-  }
+  const barH = 18;
+  const barY = y - barH;
+  const swatches = palette.length ? palette : ['#393b3f', '#605c52', '#897d69', '#5e6b70', '#a99e8a'];
+  swatches.forEach((hex, idx) => {
+    const left = pad + Math.round((idx * innerW) / swatches.length);
+    const right = pad + Math.round(((idx + 1) * innerW) / swatches.length);
+    ctx.fillStyle = hex;
+    ctx.fillRect(left, barY, right - left, barH);
+  });
+  const paletteLabelY = barY - 18;
+  drawLabel('COLOR PALETTE', pad, paletteLabelY);
 
-  if (profile.eraLabel && textY + 8 <= ruleY) {
-    ctx.fillStyle = '#a5a29b';
-    ctx.font = `400 ${isStory ? 19 : 18}px "Sometype Mono", ui-monospace, monospace`;
-    ctx.fillText(profile.eraLabel, pad, textY, gridW);
-  }
+  // Hang the paintings across the full width. They keep their own shape, bar a trim of a few
+  // percent when that fills the space exactly.
+  const hung = images.filter((img): img is HTMLImageElement => Boolean(img?.naturalWidth && img.naturalHeight));
+  const spaceH = paletteLabelY - 50 - topY;
+  const wall = layoutTasteWall(
+    hung.map(img => img.naturalWidth / img.naturalHeight),
+    innerW / spaceH,
+    14 / innerW,
+    { fixedSpace: true }
+  );
+  const wallH = Math.min(spaceH, (innerW / wall.aspect) * MAX_TRIM);
+  const wallW = Math.min(innerW, wallH * wall.aspect * MAX_TRIM);
+  const wallX = pad + (innerW - wallW) / 2;
+  const wallY = topY + (spaceH - wallH) / 2;
+  hung.forEach((img, i) => {
+    const t = wall.tiles[i];
+    const x = Math.round(wallX + t.x * wallW);
+    const top = Math.round(wallY + t.y * wallH);
+    const w = Math.round(wallX + (t.x + t.w) * wallW) - x;
+    const h = Math.round(wallY + (t.y + t.h) * wallH) - top;
+    drawPainting(ctx, img, { x, y: top, w, h }, 0);
+  });
 
-  ctx.strokeStyle = 'rgba(237, 234, 227, 0.16)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(pad, ruleY);
-  ctx.lineTo(W - pad, ruleY);
-  ctx.stroke();
+  drawRule(ctx, pad, W - pad, ruleY);
 
   ctx.fillStyle = '#edeae3';
-  ctx.font = `500 ${isStory ? 20 : 18}px "Sometype Mono", ui-monospace, monospace`;
+  ctx.font = font(500, isStory ? 20 : 18);
   setLetterSpacing(ctx, '3px');
   ctx.fillText('TESSARUM', pad, footY);
 
   ctx.fillStyle = '#a5a29b';
   ctx.textAlign = 'right';
-  ctx.font = `400 ${isStory ? 20 : 18}px "Sometype Mono", ui-monospace, monospace`;
+  ctx.font = font(400, isStory ? 20 : 18);
   setLetterSpacing(ctx, '0.5px');
   ctx.fillText('tessarum.com/swipe', W - pad, footY);
   setLetterSpacing(ctx, '0px');

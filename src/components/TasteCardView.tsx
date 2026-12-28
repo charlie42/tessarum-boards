@@ -10,6 +10,8 @@ import {
 import { topStyles } from '../lib/styles';
 import type { Painting } from '../lib/types';
 import { ShareCardModal } from './ShareCardModal';
+import { TasteCardDetails } from './TasteCardDetails';
+import { TasteMosaic } from './TasteMosaic';
 
 const SLOTS_STORAGE_KEY = 'tessarum:taste-card-slots';
 
@@ -177,10 +179,11 @@ export function TasteCardView({
         </div>
       )}
 
-      <div className="taste-card__grid">
-        {displayedPaintings.slice(0, 6).map((p, slotIdx) =>
+      <TasteMosaic
+        paintings={displayedPaintings}
+        renderTile={(p, slotIdx, style) =>
           canSwap ? (
-            <div key={slotIdx} className="taste-card__tile taste-card__tile--swappable">
+            <div key={slotIdx} className="taste-card__tile taste-card__tile--swappable" style={style}>
               <button
                 type="button"
                 className="taste-card__swap-btn"
@@ -209,51 +212,19 @@ export function TasteCardView({
               </Link>
             </div>
           ) : (
-            <Link key={p.file} to={`/p/${encodeURIComponent(p.file)}`} className="taste-card__tile">
+            <Link key={p.file} to={`/p/${encodeURIComponent(p.file)}`} className="taste-card__tile" style={style}>
               <img src={`/images/swipe-wall/${p.file}`} alt={p.title} loading="lazy" />
             </Link>
           )
-        )}
-      </div>
+        }
+      />
 
-      {palette.length > 0 && (
-        <>
-          <p className="taste-card__label">Color palette</p>
-          <div className="taste-card__palette">
-            {palette.map((hex, idx) => (
-              <span key={`${hex}-${idx}`} style={{ background: hex }} title={hex} />
-            ))}
-          </div>
-        </>
-      )}
-
-      {activeProfile.likedArtists.length > 0 && (
-        <>
-          <p className="taste-card__label">Artists</p>
-          <p className="taste-card__artists">
-            {activeProfile.likedArtists.map(artist => (
-              <Link key={artist} to={`/boards?q=${encodeURIComponent(artist)}`}>
-                {artist}
-              </Link>
-            ))}
-          </p>
-        </>
-      )}
-
-      {activeProfile.styles.length > 0 && (
-        <>
-          <p className="taste-card__label">Schools &amp; styles</p>
-          <p className="taste-card__artists">
-            {activeProfile.styles.map(style => (
-              <Link key={style} to={`/boards?style=${encodeURIComponent(style)}`}>
-                {style}
-              </Link>
-            ))}
-          </p>
-        </>
-      )}
-
-      {activeProfile.eraLabel && <p className="taste-card__meta">{activeProfile.eraLabel}</p>}
+      <TasteCardDetails
+        palette={palette}
+        artists={activeProfile.likedArtists}
+        styles={activeProfile.styles}
+        eraLabel={activeProfile.eraLabel}
+      />
 
       <div className="taste-card__actions">
         <button className="btn" type="button" onClick={onRateMore}>
