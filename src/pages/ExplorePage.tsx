@@ -373,12 +373,12 @@ export function ExplorePage() {
         {showIntro && (
           <div className="explore-intro">
             <p className="explore-intro__text">
-              {approxCount} public-domain museum paintings. No ads, no AI art, no account needed. Search by mood or
-              artist, save works to boards as the wall adapts to your taste, or take the{' '}
+              Explore {approxCount} museum paintings. Search by mood or artist, save works to tune your feed, or start
+              with the{' '}
               <Link className="inline-link explore-intro__link" to="/swipe">
                 1&#8209;min taste test
               </Link>
-              .
+              . No account needed.
             </p>
             <button
               className="explore-intro__dismiss"
