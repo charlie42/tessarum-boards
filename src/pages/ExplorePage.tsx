@@ -10,6 +10,13 @@ import type { CuratedBoardSummary, PublicBoardSummary } from '../lib/types';
 
 const BATCH = 20;
 const INTRO_DISMISSED_KEY = 'tessarum:intro-dismissed';
+const WIDE_SEARCH_QUERY = '(min-width: 560px)';
+
+function readWideSearch(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(WIDE_SEARCH_QUERY).matches
+    : true;
+}
 
 function readIntroDismissed(): boolean {
   try {
@@ -59,6 +66,7 @@ export function ExplorePage() {
   const [visualForQuery, setVisualForQuery] = useState('');
   const [searchMode, setSearchMode] = useState<'auto' | 'visual' | 'text' | 'style'>('auto');
   const [introDismissed, setIntroDismissed] = useState<boolean>(readIntroDismissed);
+  const [wideSearch, setWideSearch] = useState<boolean>(readWideSearch);
 
   const takenRef = useRef<Set<number>>(new Set(exploreCacheRef.current?.taken ?? []));
   const screenRef = useRef<number[]>(exploreCacheRef.current?.screen ? [...exploreCacheRef.current.screen] : []);
@@ -77,6 +85,15 @@ export function ExplorePage() {
   }, []);
 
   useEffect(() => cancelPendingSearch, [cancelPendingSearch]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(WIDE_SEARCH_QUERY);
+    const onChange = () => setWideSearch(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     setSearchMode(wantsVisual ? 'visual' : 'auto');
@@ -396,7 +413,9 @@ export function ExplorePage() {
           <input
             className="search-box__input"
             type="search"
-            placeholder="Search mood or artist..."
+            placeholder={
+              wideSearch ? 'Try "dark floral", "stormy sea", or "Hammershøi"' : 'Try "dark floral" or artist...'
+            }
             aria-label="Search paintings and artists"
             value={inputValue}
             onChange={e => handleSearchInput(e.target.value)}
