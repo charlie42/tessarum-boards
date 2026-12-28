@@ -289,14 +289,17 @@ export function SwipePage() {
     window.scrollTo({ top: 0 });
   }
 
+  const paintingCountLabel = paintings.length ? paintings.length.toLocaleString('en-US') : 'over 11,000';
+  const paintingCountAll = paintings.length ? `all ${paintings.length.toLocaleString('en-US')}` : 'over 11,000';
+
   const aboutSection = (
     <section className="swipe-about prose">
       <h2>How the art taste test works</h2>
       <p>
-        Swipe through {paintings.length ? paintings.length.toLocaleString() : 'over 11,000'} public-domain museum
-        paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show
-        the paintings closest to your taste, builds a shareable art taste card with your color palette, artists, and
-        styles, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.
+        Swipe through {paintingCountLabel} public-domain museum paintings one at a time, choosing Like or Pass. After 10
+        likes, Tessarum ranks {paintingCountAll} museum paintings visually to show the ones closest to your taste,
+        builds a shareable art taste card with your color palette, artists, and styles, and tunes your Explore wall. You
+        can run additional 10-like rounds to refine your matches further.
       </p>
       <p>
         Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual
@@ -305,8 +308,7 @@ export function SwipePage() {
       <p>
         The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National
         Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National
-        Gallery, the Mauritshuis, and Wikimedia Commons. Paintings link to their source museum archive or collection
-        page.
+        Gallery, the Mauritshuis, and Wikimedia Commons. Paintings link to their source museum page.
       </p>
       <p>
         Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no account

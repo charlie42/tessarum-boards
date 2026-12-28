@@ -216,13 +216,14 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 
   function renderSwipeHtml(count: number): string {
     const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    const countAll = count ? `all ${count.toLocaleString('en-US')}` : 'over 11,000';
     return `<main class="main">
 <section class="swipe-about prose">
 <h1>Discover your taste in art</h1>
-<p>Swipe through ${countLabel} public-domain museum paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show the paintings closest to your taste, builds a shareable art taste card with your color palette, artists, and styles, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.</p>
+<p>Swipe through ${countLabel} public-domain museum paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks ${countAll} museum paintings visually to show the ones closest to your taste, builds a shareable art taste card with your color palette, artists, and styles, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.</p>
 <h2>How the art taste test works</h2>
 <p>Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual embeddings from CLIP, picking up on light, color, mood, brushwork, and composition.</p>
-<p>The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Paintings link to their source museum archive or collection page.</p>
+<p>The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Paintings link to their source museum page.</p>
 <p>Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no account or sign-up required. You can also browse and gather paintings into mood boards on <a href="/boards">Tessarum Boards</a>.</p>
 </section>
 </main>`;
