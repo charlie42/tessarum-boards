@@ -12,7 +12,7 @@ export interface TasteProfile {
 }
 
 const ANONYMOUS_RE =
-  /^(unknown|anonymous|unidentified|school of|workshop|follower of|after |copy after|northern india|eastern india|india|china|american )/i;
+  /^(unknown|anonymous|unidentified|school of|workshop|follower of|imitator of|circle of|studio of|style of|tradition of|after |copy after|[a-z]+ india$|india|china|american )/i;
 
 function extractYear(dateStr: string): number | null {
   const m = /\b(1[3-9]\d{2}|20[0-2]\d)\b/.exec(dateStr);

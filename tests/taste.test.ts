@@ -263,6 +263,17 @@ describe('Schools & styles', () => {
     expect(styleOf({ file: 'cle-1916-1036.jpg', artist: 'Joseph Mallord William Turner', date: 'after 1846' })).toBeNull();
   });
 
+  it('sorts Indian works into the schools the museum names', () => {
+    const work = (id: string, artist: string, date = '') => styleOf({ file: `cle-${id}.jpg`, artist, date });
+    expect(work('0', 'Northern India')).toBe('Pahari Painting');
+    expect(work('0', 'Northwestern India')).toBe('Rajput Painting');
+    expect(work('2013-312', 'Northern India', 'c. 1620s')).toBe('Mughal Painting');
+    expect(work('2013-291', 'India', 'c. 1720–1730')).toBe('Deccan Painting');
+    expect(work('0', 'Eastern India', 'c. 1890')).toBe('Kalighat Painting');
+    expect(work('0', 'Eastern India', '1900s')).toBe('Madhubani Painting');
+    expect(work('0', 'India')).toBe('Indian Painting');
+  });
+
   it('ranks the most common styles first', () => {
     const works = ['Claude Monet', 'Christen Købke', 'Wilhelm Bendz', 'Nobody'].map(artist => ({ artist, date: '' }));
     expect(topStyles(works)).toEqual(['Danish Golden Age', 'Impressionism']);

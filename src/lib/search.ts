@@ -22,7 +22,7 @@ export interface SearchResult {
   styleRows: number[];
 }
 
-const ANONYMOUS_RE = /^(unknown|anonymous|unidentified|school of|workshop|follower of|after |copy after)/i;
+const ANONYMOUS_RE = /^(unknown|anonymous|unidentified|school of|workshop|follower of|imitator of|circle of|studio of|style of|tradition of|after |copy after)/i;
 
 interface ArtistDoc {
   id: string;

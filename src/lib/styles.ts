@@ -230,10 +230,21 @@ const STYLE_ARTISTS: Record<string, string> = {
     Ľudovít Fulla | Anton Jasusch`,
   'Mughal Painting': `
     Mughal India | Govardhan | Basavana | Bichitr | Hashim | Manohar | Farukh Chela | Chitarman II | Hunhar II
-    Fayzullah | Muhammad Rizavi Hindi`,
+    Fayzullah | Muhammad Rizavi Hindi | Balchand | Abd al-Samad | Mir Sayyid Ali | Dharam Das | Fazl | Yusuf Ali
+    Khem Karan | Lal Chand | Nur Muhammad | Aqil Khan | Mir Kalan Khan`,
+  // Rajasthan and Malwa; the hill courts are Pahari. The Met and Cleveland draw the same line.
+  'Rajput Painting': `
+    Northwestern India | Northwest India | Central India | Chokha | Ghasi | Jai Ram | Jiva | Jugarsi, son of Jiva
+    Mewar Stipple Master | Nihal Chand | Sahib Ram | Ruknuddin | Ustad Murad | Kushala | Amar Das Bhatti | Dana Bhatti`,
+  'Pahari Painting': `
+    Northern India | Nainsukh | Purkhu | Fattu | Sanju | Master of the court of Mandi`,
+  'Company School': `
+    Kehar Singh`,
+  'Kalighat Painting': `
+    Shri Gobinda Chandra Roy`,
+  // What is left once the schools above are taken out.
   'Indian Painting': `
-    India | Eastern India | Western India | Northern India | Northwestern India | Central India | Southern India
-    Nainsukh | Chokha | South India | Northwest India`,
+    India | Eastern India | Western India | Southern India | South India`,
   'Chinese Painting': `
     China | Chen Hongshou | Song Xu | Zha Shibiao | Shen Zhou | Hua Yan | Min Zhen | Zhai Dakun | Zeng Yandong
     Mei Qing | Shitao | Xiao Yuncong | Zhang Ruoai | Wang Gai | Fan Qi | Li Gonglin | Ma Yuan | Ma Lin | Bian Wenjin
@@ -265,6 +276,27 @@ const STYLE_YEARS: Record<string, { from?: number; to: number }> = {
   Fauvism: { from: 1904, to: 1908 }
 };
 
+// Cleveland credits many Indian works only to a region ("India", "Northern India"). These take their
+// school from the culture line of the museum's own record.
+const INDIAN_WORKS: Record<string, string> = {
+  'Mughal Painting': `
+    1917-1065 1917-1067 1920-1967 1920-1968 1920-1970 1928-797 1932-117 1932-36 1932-36-b 1939-163 1940-1197
+    1944-497 1944-501 1947-4 1947-503 1960-50 1968-71 1969-65 1971-304 1971-306 1971-81 1971-85 1971-89 1971-90
+    2009-316 2009-317 2013-298 2013-299 2013-302 2013-303 2013-303-a 2013-312 2013-326-a 2013-330-a 2013-332
+    2013-334 2013-338 2013-339 2013-341-a 2013-342-a 2013-351 2013-351-a 2013-351-b 2013-352 2013-353`,
+  'Rajput Painting': `
+    1933-452 1946-359 1960-283 1960-46 1960-54 1964-389 1964-51 1965-32 1968-107 1968-109 1969-77 1971-92
+    1977-60 1985-187 1986-174 1987-161 1988-120 1989-341 1989-342 1989-343 1990-38 1992-84 2008-297 2018-154`,
+  'Pahari Painting': `
+    1934-217 1936-683 1965-335 1966-27 1989-335 2011-138`,
+  'Deccan Painting': `
+    2006-203 2013-288 2013-289-a 2013-290 2013-291`,
+  'Company School': `
+    1972-285 1982-119 1990-67 1992-142 2007-220 2011-137`,
+  'Indian Painting': `
+    1960-53 1971-171 1971-82 1971-87 1976-26 2018-168 2018-189 2018-200`
+};
+
 // Single works whose credit in the index is not enough, checked against the museum's own record.
 const STYLE_BY_FILE = new Map<string, string | null>([
   // Cleveland: "imitator of" or "copy after" the named artist.
@@ -281,7 +313,13 @@ const STYLE_BY_FILE = new Map<string, string | null>([
   ['ts-vl-0140.jpg', null],
   ['ts-vl-0144.jpg', 'Ukiyo-e'],
   ['ts-vl-0145.jpg', 'Ukiyo-e'],
-  ['ts-vl-0147.jpg', 'Ukiyo-e']
+  ['ts-vl-0147.jpg', 'Ukiyo-e'],
+  ...Object.entries(INDIAN_WORKS).flatMap(([style, ids]) =>
+    ids
+      .trim()
+      .split(/\s+/)
+      .map(id => [`cle-${id}.jpg`, style] as [string, string])
+  )
 ]);
 
 const styleByArtist = new Map<string, string>();
@@ -293,7 +331,7 @@ for (const [style, names] of Object.entries(STYLE_ARTISTS)) {
 }
 
 const styleByName = new Map(Object.keys(STYLE_ARTISTS).map(style => [foldText(style), style]));
-for (const style of ['Chinese Woodblock Prints', 'Kalighat Painting']) styleByName.set(foldText(style), style);
+for (const style of ['Chinese Woodblock Prints', 'Madhubani Painting', 'Deccan Painting']) styleByName.set(foldText(style), style);
 
 const PREFIX_RE =
   /^(probably |possibly |attributed to |after |copy after |follower of |circle of |school of |studio of |workshop of |sir )+/;
@@ -340,7 +378,7 @@ function styleOfArtist(artist: string): string | null {
 const ANONYMOUS_DUTCH_RE = /^unknown artist, (northern netherlands|holland|amsterdam)$/i;
 const SEVENTEENTH_CENTURY_RE = /^(c\.\s*)?16\d\d(\s*[–−-]\s*(c\.\s*)?16\d\d)?$/;
 
-// Cleveland's Kalighat albums are credited only to "Eastern India", dated c. 1880–90.
+// Cleveland credits its Kalighat albums (c. 1880–90) and Madhubani works (1900s) only to "Eastern India".
 const KALIGHAT_DATE_RE = /^c\.\s*18[89]0$/;
 
 type Styled = Pick<Painting, 'artist' | 'date'> & { file?: string };
@@ -353,6 +391,7 @@ export function styleOf({ artist, date, file }: Styled): string | null {
   const cleanDate = date?.trim() ?? '';
   if (ANONYMOUS_DUTCH_RE.test(cleanArtist) && SEVENTEENTH_CENTURY_RE.test(cleanDate)) return 'Dutch Golden Age';
   if (cleanArtist === 'Eastern India' && KALIGHAT_DATE_RE.test(cleanDate)) return 'Kalighat Painting';
+  if (cleanArtist === 'Eastern India' && cleanDate === '1900s') return 'Madhubani Painting';
   const style = styleOfArtist(cleanArtist);
   const years = style ? STYLE_YEARS[style] : undefined;
   if (!years) return style;
