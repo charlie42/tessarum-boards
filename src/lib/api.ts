@@ -13,6 +13,28 @@ import type {
 
 const API = '/boards/api';
 
+export type NoteEvent =
+  | 'card/download'
+  | 'card/copy-image'
+  | 'card/copy-link'
+  | 'card/share'
+  | 'poster/download'
+  | 'poster/copy-image'
+  | 'poster/share'
+  | 'out/wallpaper'
+  | 'out/museum'
+  | 'out/pinterest';
+
+function sendBeaconNote(event: NoteEvent): void {
+  const url = `${API}/note/${event}`;
+  try {
+    if (navigator.sendBeacon?.(url)) return;
+  } catch {
+    // Fall back to keepalive fetch
+  }
+  void fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+}
+
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
@@ -92,6 +114,7 @@ export const api = {
 
   markOpened: (file: string) =>
     json<void>(`${API}/open`, { method: 'POST', body: JSON.stringify({ file }) }).catch(() => {}),
+  sendNote: sendBeaconNote,
 
   recordSwipe: (file: string, liked: boolean) =>
     json<{ ok: true }>(`${API}/swipe`, { method: 'POST', body: JSON.stringify({ file, liked }) }),

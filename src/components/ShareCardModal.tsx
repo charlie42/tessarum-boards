@@ -81,6 +81,7 @@ export function ShareCardModal({ profile, palette, onClose }: ShareCardModalProp
     a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    api.sendNote('card/download');
     setDownloaded(true);
     setTimeout(() => setDownloaded(false), 2500);
   }
@@ -90,6 +91,7 @@ export function ShareCardModal({ profile, palette, onClose }: ShareCardModalProp
     if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        api.sendNote('card/copy-image');
         setCopiedImg(true);
         setTimeout(() => setCopiedImg(false), 2500);
         return;
@@ -110,6 +112,7 @@ export function ShareCardModal({ profile, palette, onClose }: ShareCardModalProp
         url: shareUrl ?? `${window.location.origin}/swipe`,
         files: [file]
       });
+      api.sendNote('card/share');
     } catch {
       // User cancelled share sheet
     }
@@ -119,6 +122,7 @@ export function ShareCardModal({ profile, palette, onClose }: ShareCardModalProp
     if (!shareUrl) return;
     try {
       await navigator.clipboard.writeText(shareUrl);
+      api.sendNote('card/copy-link');
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2500);
     } catch {

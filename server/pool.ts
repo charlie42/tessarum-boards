@@ -132,6 +132,7 @@ export class PaintingPool {
   private list: PaintingMeta[] = [];
   private aboutWorks: Record<string, PaintingAbout> = {};
   private curated: CuratedBoard[] = [];
+  private sample: PaintingMeta[] = [];
 
   constructor(private readonly swipeDir: string) {}
 
@@ -160,11 +161,13 @@ export class PaintingPool {
       this.byFile = map;
       this.list = list;
       this.curated = this.buildCurated(list);
+      this.sample = this.buildSample(list, 24);
       this.indexStamp = stamp;
     } catch {
       this.byFile = new Map();
       this.list = [];
       this.curated = [];
+      this.sample = [];
       this.indexStamp = -1;
     }
   }
@@ -189,6 +192,25 @@ export class PaintingPool {
     return fromTessarum.length > 0 ? fromTessarum : buildFrom(list);
   }
 
+  private buildSample(list: PaintingMeta[], limit: number): PaintingMeta[] {
+    const preferred = list.filter(p => p.file.startsWith('ts-') && p.title && p.artist);
+    const source = preferred.length >= limit ? preferred : list.filter(p => p.title);
+    const seenArtists = new Set<string>();
+    const out: PaintingMeta[] = [];
+    for (const p of source) {
+      const key = p.artist.trim().toLowerCase();
+      if (key && seenArtists.has(key)) continue;
+      if (key) seenArtists.add(key);
+      out.push(p);
+      if (out.length >= limit) return out;
+    }
+    for (const p of source) {
+      if (out.length >= limit) break;
+      if (!out.includes(p)) out.push(p);
+    }
+    return out;
+  }
+
   has(file: string): boolean {
     this.refreshIndex();
     return this.byFile.has(file);
@@ -197,6 +219,16 @@ export class PaintingPool {
   get(file: string): PaintingMeta | null {
     this.refreshIndex();
     return this.byFile.get(file) ?? null;
+  }
+
+  getMany(files: string[]): PaintingMeta[] {
+    this.refreshIndex();
+    const out: PaintingMeta[] = [];
+    for (const f of files) {
+      const p = this.byFile.get(f);
+      if (p) out.push(p);
+    }
+    return out;
   }
 
   count(): number {
@@ -217,6 +249,11 @@ export class PaintingPool {
   sampleFiles(limit = 12): string[] {
     this.refreshIndex();
     return this.list.slice(0, limit).map(p => p.file);
+  }
+
+  samplePaintings(limit = 24): PaintingMeta[] {
+    this.refreshIndex();
+    return this.sample.slice(0, limit);
   }
 
   getAbout(file: string): PaintingAbout | null {

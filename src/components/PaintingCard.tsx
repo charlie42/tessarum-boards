@@ -2,6 +2,7 @@ import { Check, ChevronDown, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import { api } from '../lib/api';
 import { formatByline, formatWhen, museumHref, shortSource, whereIs, type Painting } from '../lib/types';
 import { BoardMenu } from './BoardMenu';
 
@@ -170,6 +171,7 @@ export function PaintingCard({
               onClick={e => {
                 e.stopPropagation();
                 interactedRef.current = true;
+                api.sendNote(painting.page.startsWith('/') ? 'out/wallpaper' : 'out/museum');
               }}
             >
               <span className="pin__source-label">{shortSource(painting.museum, painting.page)}</span>

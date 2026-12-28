@@ -193,6 +193,7 @@ export function PaintingPage() {
               href={museumHref(painting.page)}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => api.sendNote(isTessarum ? 'out/wallpaper' : 'out/museum')}
             >
               {isTessarum ? 'Get 4K wallpaper' : 'Visit museum'}
               <ExternalLink size={13} />
@@ -202,7 +203,13 @@ export function PaintingPage() {
           {!isTessarum && <p className="painting-view__where">{whereIs(painting.museum, painting.page)}</p>}
 
           <p style={{ margin: '0 0 8px' }}>
-            <a className="text-link" href={pinterestUrl} target="_blank" rel="noopener noreferrer">
+            <a
+              className="text-link"
+              href={pinterestUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => api.sendNote('out/pinterest')}
+            >
               Save to Pinterest <ArrowUpRight size={13} />
             </a>
           </p>

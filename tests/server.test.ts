@@ -455,6 +455,57 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
 
     const handRes = await fetch(`${baseUrl}${API_BASE}/note/hand`, { method: 'POST' });
     expect(handRes.status).toBe(204);
+
+    // Crawlable <noscript> HTML inside #root on /boards, /boards/curated/*, and /p/* (no flash for JS users, and none on /boards/saved).
+    expect(homeHtml).toContain('<div id="root"><noscript><main');
+    expect(homeHtml).toContain('<h1>Tessarum Boards</h1>');
+    expect(homeHtml).toContain('<h2>Selected paintings</h2>');
+    expect(homeHtml).toContain(`/p/${encodeURIComponent(sampleFiles[0])}`);
+
+    const savedRes = await fetch(`${baseUrl}/boards/saved`);
+    expect(savedRes.status).toBe(200);
+    expect(savedRes.headers.get('x-robots-tag')).toBe('noindex');
+    expect(await savedRes.text()).toContain('<div id="root"></div>');
+
+    const curatedList = (await (await fetch(`${baseUrl}${API_BASE}/curated`)).json()) as {
+      curated: { slug: string; name: string }[];
+    };
+    if (curatedList.curated.length > 0) {
+      const firstBoard = curatedList.curated[0];
+      expect(homeHtml).toContain(`/boards/curated/${encodeURIComponent(firstBoard.slug)}`);
+      const curRes = await fetch(`${baseUrl}/boards/curated/${encodeURIComponent(firstBoard.slug)}`);
+      expect(curRes.status).toBe(200);
+      const curHtml = await curRes.text();
+      expect(curHtml).toContain(`<h1>${firstBoard.name.replaceAll('&', '&amp;')}</h1>`);
+      expect(curHtml).toContain('CollectionPage');
+      expect(curHtml).toContain('/p/');
+    }
+
+    const pRes = await fetch(`${baseUrl}/p/${encodeURIComponent(sampleFiles[0])}`);
+    expect(pRes.status).toBe(200);
+    const pHtml = await pRes.text();
+    expect(pHtml).toContain('VisualArtwork');
+    expect(pHtml).toContain('<h1>');
+    expect(pHtml).toContain('Explore Tessarum Boards');
+
+    // Allowlisted share & outbound click beacons return 204; arbitrary note paths return 404.
+    for (const ev of [
+      'card/download',
+      'card/copy-image',
+      'card/copy-link',
+      'card/share',
+      'poster/download',
+      'poster/copy-image',
+      'poster/share',
+      'out/wallpaper',
+      'out/museum',
+      'out/pinterest'
+    ]) {
+      const r = await fetch(`${baseUrl}${API_BASE}/note/${ev}`, { method: 'POST' });
+      expect(r.status).toBe(204);
+    }
+    const badNote = await fetch(`${baseUrl}${API_BASE}/note/evil/payload`, { method: 'POST' });
+    expect(badNote.status).toBe(404);
   });
 
   it('promotes legacy Upscaler boards cookie to tb_guest and exposes passwordResetEnabled config', async () => {
@@ -510,6 +561,8 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
     });
     const profHtml = await (await fetch(`${baseUrl}/u/nora_likes`)).text();
     expect(profHtml).toContain(`${API_BASE}/og/board/${likes.likesShareCode}.jpg`);
+    expect(profHtml).toContain('<h1>Nora</h1>');
+    expect(profHtml).toContain('Saved paintings (1)');
   });
 
   it('handles visual search gracefully (and checks floral recall when full CLIP index is loaded)', async () => {

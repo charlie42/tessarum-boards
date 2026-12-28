@@ -1,5 +1,6 @@
 import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { api } from '../lib/api';
 import { BOARD_POSTER_SIZES, renderBoardPosterPng, type BoardPosterFormat } from '../lib/boardPoster';
 
 interface BoardPosterModalProps {
@@ -84,6 +85,7 @@ export function BoardPosterModal({ title, subtitle, files, shareUrl, onClose }: 
     a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    api.sendNote('poster/download');
     setDownloaded(true);
     setTimeout(() => setDownloaded(false), 2500);
   }
@@ -93,6 +95,7 @@ export function BoardPosterModal({ title, subtitle, files, shareUrl, onClose }: 
     if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        api.sendNote('poster/copy-image');
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
         return;
@@ -117,6 +120,7 @@ export function BoardPosterModal({ title, subtitle, files, shareUrl, onClose }: 
         : withUrl;
     try {
       await navigator.share(payload);
+      api.sendNote('poster/share');
     } catch (err) {
       if ((err as { name?: string } | null)?.name === 'AbortError') return;
       handleDownload();

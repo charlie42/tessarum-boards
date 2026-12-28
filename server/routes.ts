@@ -183,8 +183,27 @@ export function createApiRouter({
     });
   });
 
-  // Lightweight human-interaction signal compatible with Upscaler's journal rollup/board.
+  // Lightweight interaction beacons compatible with Upscaler's journal rollup/board.
   router.post('/note/hand', (_req, res) => {
+    res.status(204).end();
+  });
+
+  const NOTE_EVENTS = new Set([
+    'card/download',
+    'card/copy-image',
+    'card/copy-link',
+    'card/share',
+    'poster/download',
+    'poster/copy-image',
+    'poster/share',
+    'out/wallpaper',
+    'out/museum',
+    'out/pinterest'
+  ]);
+
+  router.post('/note/:group/:action', (req, res) => {
+    const key = `${req.params.group}/${req.params.action}`;
+    if (!NOTE_EVENTS.has(key)) return res.status(404).end();
     res.status(204).end();
   });
 

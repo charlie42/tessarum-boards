@@ -9,11 +9,11 @@ import express, { type Express } from 'express';
 import rateLimit from 'express-rate-limit';
 import { createAuth } from './auth.js';
 import { ClipVisualSearch } from './clipSearch.js';
-import { BoardsRepo, openDatabase } from './db.js';
+import { BoardsRepo, openDatabase, type PublicProfileView } from './db.js';
 import { HttpError } from './httpError.js';
 import { createJournal } from './journal.js';
 import { injectMeta, type PageMeta } from './og.js';
-import { PaintingPool } from './pool.js';
+import { PaintingPool, type CuratedBoard, type PaintingAbout, type PaintingMeta } from './pool.js';
 import { createApiRouter } from './routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +52,34 @@ function safeDecode(value: string): string {
   } catch {
     return value;
   }
+}
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
+const isInternalPath = (value: string): boolean => /^\/(?![/\\])/.test(value);
+
+function safeHref(page: string, origin: string): string | null {
+  const trimmed = page.trim();
+  if (!trimmed) return null;
+  if (isInternalPath(trimmed)) return `${origin}${trimmed}`;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return null;
+}
+
+const pluralPaintings = (n: number): string => `${n} ${n === 1 ? 'painting' : 'paintings'}`;
+
+function paintingListItem(p: PaintingMeta): string {
+  const byline = [p.artist, p.date, p.museum].filter(Boolean).join(' · ');
+  const href = `/p/${encodeURIComponent(p.file)}`;
+  const title = escapeHtml(p.title || p.file);
+  return `<li><a href="${href}">${title}</a>${byline ? ` · ${escapeHtml(byline)}` : ''}</li>`;
 }
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|avif)$/i;
@@ -264,6 +292,154 @@ export async function createApp(options: ServerOptions = {}): Promise<{
     };
   }
 
+  function renderExploreHtml(): string {
+    const count = pool.count();
+    const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    const curated = pool.curatedBoards();
+    const featured = repo.listFeaturedBoards(12);
+    const sample = pool.samplePaintings(24);
+
+    const curatedSection = curated.length
+      ? `<h2>Curated boards</h2>
+<ul>
+${curated
+  .map(
+    b =>
+      `<li><a href="/boards/curated/${encodeURIComponent(b.slug)}">${escapeHtml(b.name)}</a> (${pluralPaintings(b.files.length)}): ${escapeHtml(b.subtitle)}</li>`
+  )
+  .join('\n')}
+</ul>`
+      : '';
+
+    const featuredSection = featured.length
+      ? `<h2>Featured boards</h2>
+<ul>
+${featured
+  .map(
+    b =>
+      `<li><a href="/b/${encodeURIComponent(b.shareCode)}">${escapeHtml(b.name)}</a> (${pluralPaintings(b.count)}${b.ownerHandle ? ` by @${escapeHtml(b.ownerHandle)}` : ''})</li>`
+  )
+  .join('\n')}
+</ul>`
+      : '';
+
+    const sampleSection = sample.length
+      ? `<h2>Selected paintings</h2>
+<ul>
+${sample.map(paintingListItem).join('\n')}
+</ul>`
+      : '';
+
+    return `<noscript><main class="main main--narrow prose">
+<h1>Tessarum Boards</h1>
+<p>A free Pinterest-style visual discovery and mood-board tool for ${countLabel} public-domain museum paintings. No ads and no AI-generated images. Search by mood, subject, or artist, organize paintings into shareable boards, or try the <a href="/swipe">1-minute art taste test</a>.</p>
+<p>Read <a href="/boards/about">About Tessarum Boards</a> or browse <a href="https://tessarum.com/">Tessarum museum phone wallpapers</a>.</p>
+${curatedSection}
+${featuredSection}
+${sampleSection}
+</main></noscript>`;
+  }
+
+  function renderCuratedBoardHtml(board: CuratedBoard): string {
+    const paintings = pool.getMany(board.files);
+    const listHtml = paintings.length ? `<ul>\n${paintings.map(paintingListItem).join('\n')}\n</ul>` : '';
+    return `<noscript><main class="main main--narrow prose">
+<h1>${escapeHtml(board.name)}</h1>
+<p>${escapeHtml(board.subtitle)}</p>
+<p>${pluralPaintings(paintings.length)} curated on <a href="/boards">Tessarum Boards</a>. Free to browse and save, with no ads and no AI-generated images. Take the <a href="/swipe">art taste test</a> to personalize your wall.</p>
+${listHtml}
+</main></noscript>`;
+  }
+
+  function curatedBoardJsonLd(board: CuratedBoard, fullUrl: string): Record<string, unknown> {
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: `${board.name}, Tessarum Boards`,
+      description: board.subtitle,
+      url: fullUrl,
+      isPartOf: { '@type': 'WebApplication', name: 'Tessarum Boards', url: `${siteOrigin}/boards` },
+      mainEntity: {
+        '@type': 'ItemList',
+        numberOfItems: board.files.length
+      }
+    };
+  }
+
+  function renderPaintingHtml(p: PaintingMeta, about: PaintingAbout | null): string {
+    const byline = [p.artist, p.date, p.museum].filter(Boolean).join(' · ');
+    const trimmedPage = p.page.trim();
+    const srcHref = safeHref(trimmedPage, siteOrigin);
+    const isTessarum = isInternalPath(trimmedPage);
+    const aboutParts: string[] = [];
+    if (about?.text) {
+      for (const para of about.text.split('\n\n').filter(Boolean)) {
+        aboutParts.push(`<p>${escapeHtml(para)}</p>`);
+      }
+    }
+    if (about?.fact) {
+      aboutParts.push('<h2>Did you know</h2>');
+      for (const para of about.fact.split('\n\n').filter(Boolean)) {
+        aboutParts.push(`<p>${escapeHtml(para)}</p>`);
+      }
+    }
+    const facts: string[] = [];
+    if (about?.medium) facts.push(`<dt>Medium</dt><dd>${escapeHtml(about.medium)}</dd>`);
+    if (about?.size) facts.push(`<dt>Size</dt><dd>${escapeHtml(about.size)}</dd>`);
+    if (facts.length) aboutParts.push(`<dl>${facts.join('')}</dl>`);
+    if (about?.artist) {
+      aboutParts.push('<h2>About the artist</h2>');
+      for (const para of about.artist.split('\n\n').filter(Boolean)) {
+        aboutParts.push(`<p>${escapeHtml(para)}</p>`);
+      }
+    }
+    if (about?.from) {
+      aboutParts.push(`<p>From the ${escapeHtml(about.from)}'s open data.</p>`);
+    }
+
+    return `<noscript><main class="main main--narrow prose">
+<h1>${escapeHtml(p.title || p.file)}</h1>
+${byline ? `<p>${escapeHtml(byline)}</p>` : ''}
+<p>${srcHref ? `<a href="${escapeHtml(srcHref)}">${isTessarum ? 'Get 4K wallpaper on Tessarum' : 'View on source museum archive'}</a> · ` : ''}<a href="/boards">Explore Tessarum Boards</a> · <a href="/swipe">Art taste test</a></p>
+${aboutParts.join('\n')}
+</main></noscript>`;
+  }
+
+  function paintingJsonLd(p: PaintingMeta, about: PaintingAbout | null, fullUrl: string): Record<string, unknown> {
+    const ld: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'VisualArtwork',
+      name: p.title || p.file,
+      url: fullUrl,
+      image: `${siteOrigin}${API_BASE}/og/painting/${encodeURIComponent(p.file)}`
+    };
+    if (p.artist) ld.creator = { '@type': 'Person', name: p.artist };
+    if (p.date) ld.dateCreated = p.date;
+    if (about?.medium) ld.artMedium = about.medium;
+    return ld;
+  }
+
+  function renderProfileHtml(profile: PublicProfileView): string {
+    const name = profile.displayName || `@${profile.handle}`;
+    const boardsHtml = profile.boards.length
+      ? `<h2>Public boards</h2>
+<ul>
+${profile.boards
+  .map(b => `<li><a href="/b/${encodeURIComponent(b.shareCode)}">${escapeHtml(b.name)}</a> (${pluralPaintings(b.count)})</li>`)
+  .join('\n')}
+</ul>`
+      : '';
+    const likesHtml = profile.likes
+      ? `<p><a href="/b/${encodeURIComponent(profile.likes.shareCode)}">Saved paintings (${profile.likes.count})</a></p>`
+      : '';
+    return `<noscript><main class="main main--narrow prose">
+<h1>${escapeHtml(name)}</h1>
+<p>Public curator profile (@${escapeHtml(profile.handle)}) on <a href="/boards">Tessarum Boards</a>.</p>
+${boardsHtml}
+${likesHtml}
+</main></noscript>`;
+  }
+
   function normalizePath(p: string): string {
     return p.length > 1 ? p.replace(/\/+$/, '') || '/' : p;
   }
@@ -297,7 +473,9 @@ export async function createApp(options: ServerOptions = {}): Promise<{
           title: `${board.name}, Tessarum Boards`,
           description: board.subtitle,
           url: fullUrl,
-          image: `${siteOrigin}${API_BASE}/og/curated/${encodeURIComponent(board.slug)}.jpg`
+          image: `${siteOrigin}${API_BASE}/og/curated/${encodeURIComponent(board.slug)}.jpg`,
+          jsonLd: curatedBoardJsonLd(board, fullUrl),
+          rootHtml: renderCuratedBoardHtml(board)
         };
       }
     }
@@ -307,11 +485,14 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       const file = safeDecode(paintingMatch[1]);
       const p = pool.get(file);
       if (p) {
+        const about = pool.getAbout(p.file);
         return {
           title: `${p.title}${p.artist ? `, ${p.artist}` : ''} · Tessarum Boards`,
           description: [p.artist, p.date, p.museum].filter(Boolean).join(' · ') || baseDesc,
           url: fullUrl,
-          image: `${siteOrigin}${API_BASE}/og/painting/${encodeURIComponent(p.file)}`
+          image: `${siteOrigin}${API_BASE}/og/painting/${encodeURIComponent(p.file)}`,
+          jsonLd: paintingJsonLd(p, about, fullUrl),
+          rootHtml: renderPaintingHtml(p, about)
         };
       }
     }
@@ -353,7 +534,8 @@ export async function createApp(options: ServerOptions = {}): Promise<{
           title: `${name}, Tessarum Boards`,
           description: desc,
           url: fullUrl,
-          image: profileImage
+          image: profileImage,
+          rootHtml: renderProfileHtml(profile)
         };
       }
     }
@@ -400,7 +582,8 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       description: baseDesc,
       url: fullUrl,
       image: `${siteOrigin}${API_BASE}/og/site/boards.jpg`,
-      jsonLd: appJsonLd()
+      jsonLd: appJsonLd(),
+      ...(cleanPath === '/boards' ? { rootHtml: renderExploreHtml() } : {})
     };
   }
 

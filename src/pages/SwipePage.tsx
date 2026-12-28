@@ -5,6 +5,7 @@ import { MasonryWall, type WallEntry } from '../components/MasonryWall';
 import { PaintingCard } from '../components/PaintingCard';
 import { TasteCardView } from '../components/TasteCardView';
 import { useApp } from '../context/AppContext';
+import { api } from '../lib/api';
 import { buildSwipeScorer, SWIPE_TARGET_YES } from '../lib/taste';
 import { buildTasteProfile } from '../lib/tasteCard';
 import { formatByline, formatWhen, museumHref, shortSource } from '../lib/types';
@@ -490,6 +491,7 @@ export function SwipePage() {
                         href={museumHref(currentPainting.page)}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => api.sendNote(currentPainting.page.startsWith('/') ? 'out/wallpaper' : 'out/museum')}
                       >
                         {shortSource(currentPainting.museum, currentPainting.page)}
                         <ArrowUpRight size={12} />
