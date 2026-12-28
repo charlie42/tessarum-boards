@@ -214,6 +214,36 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 </main>`;
   }
 
+  function renderSwipeHtml(count: number): string {
+    const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    return `<main class="main">
+<section class="swipe-about prose">
+<h1>Discover your taste in art</h1>
+<p>Swipe through ${countLabel} public-domain museum paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show the paintings closest to your taste, builds a shareable art taste card with your color palette and artists, and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.</p>
+<h2>How the art taste test works</h2>
+<p>Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual embeddings from CLIP, picking up on light, color, mood, brushwork, and composition.</p>
+<p>The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Every painting links directly to its source museum archive.</p>
+<p>Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no account or sign-up required. You can also browse and gather paintings into mood boards on <a href="/boards">Tessarum Boards</a>.</p>
+</section>
+</main>`;
+  }
+
+  function swipeJsonLd(count: number): Record<string, unknown> {
+    const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: 'Tessarum Art Taste Test',
+      alternateName: 'Tessarum Match',
+      url: `${siteOrigin}/swipe`,
+      applicationCategory: 'EntertainmentApplication',
+      operatingSystem: 'Any',
+      isAccessibleForFree: true,
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      description: `A free art taste test for ${countLabel} public-domain museum paintings from seven open museum collections. Swipe right or left on paintings; after 10 likes, a browser-side CLIP model ranks the paintings closest to your taste, generates a shareable art taste card, and personalizes your mood-board wall. No ads, no AI-generated images, no sign-up required.`
+    };
+  }
+
   function appJsonLd(): Record<string, unknown> {
     return {
       '@context': 'https://schema.org',
@@ -323,11 +353,15 @@ export async function createApp(options: ServerOptions = {}): Promise<{
     }
 
     if (req.path === '/swipe' || req.path === '/boards/swipe') {
+      const count = pool.count();
+      const approx = count >= 1000 ? `${(Math.floor(count / 1000) * 1000).toLocaleString('en-US')}+` : 'over 11,000';
       return {
-        title: 'Taste Test, Tessarum Boards',
-        description: 'Swipe 10 public-domain museum paintings you love to map your eye and tune your wall.',
-        url: fullUrl,
-        image: `${siteOrigin}${API_BASE}/og/site/swipe.jpg`
+        title: 'Discover Your Taste in Art, Taste Test · Tessarum Boards',
+        description: `Swipe through ${approx} public-domain museum paintings. After 10 likes, get your art taste card and see the paintings closest to your taste. Free, no sign-up.`,
+        url: `${siteOrigin}/swipe`,
+        image: `${siteOrigin}${API_BASE}/og/site/swipe.jpg`,
+        jsonLd: swipeJsonLd(count),
+        rootHtml: renderSwipeHtml(count)
       };
     }
 

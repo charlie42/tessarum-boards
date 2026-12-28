@@ -25,6 +25,8 @@ body {
   padding: 0;
   background: var(--ground);
   color: var(--fg);
+  color-scheme: dark;
+  overflow-x: clip;
   font-family: var(--ff-mono);
   font-size: 15px;
   line-height: 1.6;
@@ -1280,6 +1282,17 @@ input {
   touch-action: pan-y;
 }
 
+@keyframes swipeCardIn {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .swipe-card {
   position: relative;
   width: min(100%, 540px);
@@ -1289,6 +1302,7 @@ input {
   background: var(--surface);
   box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.8);
   transition: transform 0.22s var(--settle), opacity 0.22s ease;
+  animation: swipeCardIn 0.16s var(--settle);
 }
 
 .swipe-card.is-dragging {
@@ -1375,6 +1389,18 @@ input {
   color: var(--fg-dim);
   font-size: 12.5px;
   margin: 0;
+}
+
+.swipe-about {
+  max-width: 640px;
+  margin: 56px auto 12px;
+  padding-top: 28px;
+  border-top: 1px solid var(--rule);
+  text-align: left;
+}
+
+.swipe-about h2 {
+  margin-top: 0;
 }
 
 /* ── Taste Card (Museum exhibition catalog style) ── */

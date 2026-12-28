@@ -1,5 +1,6 @@
 import { ArrowUpRight, Bookmark, Check, RotateCcw, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { MasonryWall, type WallEntry } from '../components/MasonryWall';
 import { PaintingCard } from '../components/PaintingCard';
 import { TasteCardView } from '../components/TasteCardView';
@@ -349,6 +350,7 @@ export function SwipePage() {
           <>
             <div className="swipe-deck">
               <figure
+                key={currentPainting.file}
                 className={`swipe-card${dragging ? ' is-dragging' : ''}`}
                 style={{
                   transform: cardTransform,
@@ -496,6 +498,31 @@ export function SwipePage() {
           <p className="empty-note">Loading next painting...</p>
         )}
       </div>
+
+      <section className="swipe-about prose">
+        <h2>About the art taste test</h2>
+        <p>
+          Swipe through {paintings.length ? paintings.length.toLocaleString() : 'over 11,000'} public-domain museum
+          paintings one at a time, choosing Like or Pass. After 10 likes, Tessarum ranks the collection visually to show
+          the paintings closest to your taste, builds a shareable art taste card with your color palette and artists,
+          and tunes your Explore wall. You can run additional 10-like rounds to refine your matches further.
+        </p>
+        <p>
+          Instead of matching by titles, eras, or tags, the taste test compares the paintings themselves using visual
+          embeddings from CLIP, picking up on light, color, mood, brushwork, and composition.
+        </p>
+        <p>
+          The paintings are public-domain works from open museum collections including the Rijksmuseum, SMK (the
+          National Gallery of Denmark), the National Gallery of Art in Washington, the Cleveland Museum of Art, the
+          Slovak National Gallery, the Mauritshuis, and Wikimedia Commons. Every painting links directly to its source
+          museum archive.
+        </p>
+        <p>
+          Matching runs locally in your browser. It is completely free, with no ads, no AI-generated images, and no
+          account or sign-up required. You can also browse and gather paintings into mood boards on{' '}
+          <Link to="/boards">Tessarum Boards</Link>.
+        </p>
+      </section>
     </main>
   );
 }

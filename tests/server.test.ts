@@ -412,7 +412,18 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
     const swipeRes = await fetch(`${baseUrl}/boards/swipe`);
     expect(swipeRes.status).toBe(200);
     const swipeHtml = await swipeRes.text();
+    expect(swipeHtml).toContain('Discover Your Taste in Art');
+    expect(swipeHtml).toContain('Free, no sign-up');
+    expect(swipeHtml).toContain('rel="canonical" href="http://127.0.0.1/swipe"');
+    expect(swipeHtml).toContain('application/ld+json');
+    expect(swipeHtml).toContain('Tessarum Art Taste Test');
+    expect(swipeHtml).toContain('Rijksmuseum');
+    expect(swipeHtml).toContain('no account or sign-up required');
     expect(swipeHtml).toContain(`${API_BASE}/og/site/swipe.jpg`);
+
+    const rootSwipeRes = await fetch(`${baseUrl}/swipe`);
+    expect(rootSwipeRes.status).toBe(200);
+    expect(await rootSwipeRes.text()).toContain('Discover your taste in art');
 
     for (const kind of ['boards', 'swipe', 'about']) {
       const ogRes = await fetch(`${baseUrl}${API_BASE}/og/site/${kind}.jpg`);
