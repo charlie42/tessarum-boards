@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAuth } from '../server/auth.js';
 import { BoardsRepo, openDatabase } from '../server/db.js';
 import { importLegacyBoards } from '../server/import-legacy-boards.js';
-import { COLUMNS, createJournal, formatsOf, maskPath, refOf } from '../server/journal.js';
+import { COLUMNS, countryOf, createJournal, formatsOf, maskPath, refOf } from '../server/journal.js';
 
 const tmpDirs: string[] = [];
 
@@ -237,6 +237,62 @@ describe('Task 1: Upscaler-compatible TSV journal and owner cookie', () => {
       expect(rows[6].kind).toBe('miss');
       expect(rows[6].status).toBe('404');
       expect(rows[6].bot).toBe('bot');
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('logs country from geoip-country and visual search query q without leaking other params', async () => {
+    expect(countryOf('8.8.8.8')).toBe('US');
+    expect(countryOf('::ffff:8.8.8.8')).toBe('US');
+    expect(countryOf('127.0.0.1')).toBe('-');
+    expect(countryOf('192.168.1.10')).toBe('-');
+    expect(countryOf('')).toBe('-');
+
+    const logDir = makeTmpDir('tb-journal-geo-');
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(createJournal(logDir));
+    app.get('/boards/api/search/visual', (_req, res) => res.json({ available: true, rows: [] }));
+    app.get('/boards/api/state', (_req, res) => res.json({ ok: true }));
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      await fetch(`${base}/boards/api/search/visual?q=${encodeURIComponent('dark floral\t\n')}&limit=120`, {
+        headers: { 'X-Forwarded-For': '8.8.8.8', 'User-Agent': 'Mozilla/5.0 Chrome/130.0.0.0' }
+      });
+      await fetch(`${base}/boards/api/search/visual?q=%20%20&limit=120`, {
+        headers: { 'X-Forwarded-For': '8.8.8.8', 'User-Agent': 'Mozilla/5.0 Chrome/130.0.0.0' }
+      });
+      await fetch(`${base}/boards/api/state?secret=should-not-log`, {
+        headers: { 'X-Forwarded-For': '8.8.8.8', 'User-Agent': 'Mozilla/5.0 Chrome/130.0.0.0' }
+      });
+      // Non-BMP emoji straddling index 99..100 must not slice a lone surrogate and throw URIError (HTTP 500).
+      const emojiBoundaryQuery = `${'a'.repeat(99)}🎨tail`;
+      const emojiRes = await fetch(
+        `${base}/boards/api/search/visual?q=${encodeURIComponent(emojiBoundaryQuery)}&limit=120`,
+        {
+          headers: { 'X-Forwarded-For': '8.8.8.8', 'User-Agent': 'Mozilla/5.0 Chrome/130.0.0.0' }
+        }
+      );
+      expect(emojiRes.status).toBe(200);
+
+      const lines = await waitForLogLines(logDir, 4);
+      expect(lines.length).toBe(4);
+      const rows = lines.map(parseTsvLine);
+
+      expect(rows[0].country).toBe('US');
+      expect(rows[0].path).toBe('/boards/api/search/visual?q=dark%20floral');
+      expect(rows[1].country).toBe('US');
+      expect(rows[1].path).toBe('/boards/api/search/visual');
+      expect(rows[2].country).toBe('US');
+      expect(rows[2].path).toBe('/boards/api/state');
+      expect(rows[3].country).toBe('US');
+      expect(rows[3].path).toBe(`/boards/api/search/visual?q=${encodeURIComponent(`${'a'.repeat(99)}🎨`)}`);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

@@ -1,9 +1,11 @@
+/// <reference path="./geoip-country.d.ts" />
 import { createHash, randomBytes } from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Request, RequestHandler, Response } from 'express';
+import geoip from 'geoip-country';
 
 // Privacy-friendly server request log compatible with Upscaler's 15-column TSV
 // schema: no IP stored, no visitor cookies, private share/board tokens masked,
@@ -93,6 +95,17 @@ function isLocalOrPrivateIp(ip: string): boolean {
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(bare)) return true;
   if (/^(fc|fd|fe80):/i.test(bare)) return true;
   return false;
+}
+
+export function countryOf(ip: string): string {
+  if (!ip) return '-';
+  const bare = stripIpv6Prefix(ip.trim());
+  if (isLocalOrPrivateIp(bare)) return '-';
+  try {
+    return geoip.lookup(bare)?.country || '-';
+  } catch {
+    return '-';
+  }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -290,6 +303,17 @@ export function createJournal(logDir: string): RequestHandler {
       // Preserve raw pathname on malformed percent-encoding.
     }
     const safePath = maskPath(decodedPathname);
+    let loggedPath = safePath;
+    if (safePath.replace(/\/+$/, '') === '/boards/api/search/visual' && typeof req.query?.q === 'string') {
+      const q = Array.from(clean(req.query.q)).slice(0, 100).join('');
+      if (q) {
+        try {
+          loggedPath = `/boards/api/search/visual?q=${encodeURIComponent(q)}`;
+        } catch {
+          // Never let malformed query encoding fail a request.
+        }
+      }
+    }
     const source = sourceOf(req);
     markOwner(req, res, rawPathname);
 
@@ -333,12 +357,12 @@ export function createJournal(logDir: string): RequestHandler {
             ms,
             bytes,
             dest,
-            safePath,
+            loggedPath,
             ref,
             lang,
             bot,
             formats,
-            '-',
+            countryOf(ip),
             source,
             ua
           ]
