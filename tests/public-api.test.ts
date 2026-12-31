@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ClipVisualSearch } from '../server/clipSearch.js';
@@ -96,7 +98,9 @@ describe('Public API helpers (license, year, orientation, hybrid CLIP blending)'
       available: true,
       isCached: () => false,
       search: async () => flowerRows,
-      searchScored: async () => flowerRows.map((row, i) => ({ row, score: 0.3 - i * 0.01 }))
+      searchScored: async () => flowerRows.map((row, i) => ({ row, score: 0.3 - i * 0.01 })),
+      searchScoredRows: async (_q: string, rows: readonly number[]) =>
+        flowerRows.filter(r => rows.includes(r)).map((row, i) => ({ row, score: 0.3 - i * 0.01 }))
     } as unknown as ClipVisualSearch;
 
     const svc = new PublicCatalogService(pool, fakeClip, 'https://tessarum.example');
@@ -124,7 +128,13 @@ describe('Public API helpers (license, year, orientation, hybrid CLIP blending)'
         { row: flowerA, score: 0.31 },
         { row: moonRow, score: 0.295 },
         { row: flowerB, score: 0.28 }
-      ]
+      ],
+      searchScoredRows: async (_q: string, rows: readonly number[]) =>
+        [
+          { row: flowerA, score: 0.31 },
+          { row: moonRow, score: 0.295 },
+          { row: flowerB, score: 0.28 }
+        ].filter(h => rows.includes(h.row))
     } as unknown as ClipVisualSearch;
 
     const svc = new PublicCatalogService(pool, fakeClip, 'https://tessarum.example');
@@ -137,6 +147,78 @@ describe('Public API helpers (license, year, orientation, hybrid CLIP blending)'
     expect(res.results[0].match).toBe('hybrid');
     expect(res.results[1].id).toBe(all[flowerA].file);
     expect(res.results[1].match).toBe('visual');
+
+    // minScore filters out visual hits below cutoff
+    const cutRes = await svc.search({ q: 'Moonlight', mode: 'visual', minScore: 0.3, limit: 5 });
+    expect(cutRes.results.map(r => r.id)).toEqual([all[flowerA].file]);
+  });
+
+  it('resolves HD, wide 1920x1080, and 4K full URLs from manifest/museum.json and filters via hasHd=true', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(path.dirname(fixtureImagesDir), 'tessarum-hd-test-'));
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'swipe'), { recursive: true });
+      fs.mkdirSync(path.join(tmpDir, 'manifest'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, 'swipe', 'index.json'),
+        JSON.stringify({
+          dims: 4,
+          scale: 1,
+          items: [
+            ['ts-vl-0040.jpg', 'Harbor of Boston', 'Fitz Henry Lane', '1846', 'Cleveland', '/w/harbor', 1200, 740],
+            ['smk-123.jpg', 'Other Sea', 'C.W. Eckersberg', '1830', 'SMK', 'https://open.smk.dk/123', 1200, 800]
+          ]
+        })
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, 'manifest', 'museum.json'),
+        JSON.stringify([
+          {
+            ref: 'vl-0040',
+            file: 'plates/harbor-dim-6225x3840.jpg',
+            width: 6225,
+            height: 3840,
+            scan: {
+              file: 'plates/harbor-none-6225x3840.jpg',
+              width: 6225,
+              height: 3840,
+              copies: [{ file: 'plates/harbor-none-1920x1184.jpg', width: 1920, height: 1184 }],
+              crops: {
+                wide: {
+                  copies: [{ file: 'crops/harbor-none-wide-1920x1080.jpg', width: 1920, height: 1080 }]
+                }
+              }
+            }
+          }
+        ])
+      );
+
+      const pool = new PaintingPool(path.join(tmpDir, 'swipe'));
+      const fakeClip = {
+        available: true,
+        isCached: () => false,
+        search: async () => [1, 0],
+        searchScored: async () => [
+          { row: 1, score: 0.35 },
+          { row: 0, score: 0.29 }
+        ],
+        searchScoredRows: async (_q: string, rows: readonly number[]) =>
+          rows.map(row => ({ row, score: row === 0 ? 0.29 : 0.35 })).sort((a, b) => b.score - a.score)
+      } as unknown as ClipVisualSearch;
+
+      const svc = new PublicCatalogService(pool, fakeClip, 'https://tessarum.example');
+      const res = await svc.search({ q: 'landscape', mode: 'visual', hasHd: true, minScore: 0.23, limit: 10 });
+      expect(res.results.length).toBe(1);
+      expect(res.results[0].id).toBe('ts-vl-0040.jpg');
+      expect(res.results[0].urls.hd).toBe('https://tessarum.example/images/plates/harbor-none-1920x1184.jpg');
+      expect(res.results[0].urls.wide).toBe('https://tessarum.example/images/crops/harbor-none-wide-1920x1080.jpg');
+      expect(res.results[0].urls.full).toBe('https://tessarum.example/images/plates/harbor-none-6225x3840.jpg');
+
+      const other = svc.getPainting('smk-123.jpg');
+      expect(other?.painting.urls.hd).toBeUndefined();
+      expect(other?.painting.urls.wide).toBeUndefined();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

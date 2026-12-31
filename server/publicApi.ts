@@ -36,6 +36,9 @@ export interface PublicPainting {
     thumb: string;
     page: string;
     source: string | null;
+    hd?: string;
+    wide?: string;
+    full?: string;
   };
   score?: number;
   match?: MatchSource;
@@ -56,11 +59,13 @@ export interface SearchFilters {
   yearFrom?: number;
   yearTo?: number;
   hasAbout?: boolean;
+  hasHd?: boolean;
 }
 
 export interface PublicSearchParams extends SearchFilters {
   q?: string;
   mode?: SearchMode;
+  minScore?: number;
   limit?: number;
   offset?: number;
   includeAbout?: boolean;
@@ -202,6 +207,13 @@ function seededRandom(seedStr: string): () => number {
   };
 }
 
+function encodePath(relPath: string): string {
+  return relPath
+    .split('/')
+    .map(seg => encodeURIComponent(seg))
+    .join('/');
+}
+
 export class PublicCatalogService {
   constructor(
     private readonly pool: PaintingPool,
@@ -228,6 +240,7 @@ export class PublicCatalogService {
     const ratio = Number((meta.width / Math.max(1, meta.height)).toFixed(3));
     const encoded = encodeURIComponent(meta.file);
     const about = this.pool.getAbout(meta.file);
+    const hdMedia = this.pool.getHdMedia(meta.file);
     const painting: PublicPainting = {
       id: meta.file,
       title: meta.title,
@@ -246,7 +259,14 @@ export class PublicCatalogService {
         image: `${this.siteOrigin}/images/swipe/${encoded}`,
         thumb: `${this.siteOrigin}/images/swipe-wall/${encoded}`,
         page: `${this.siteOrigin}/p/${encoded}`,
-        source: resolveSourceUrl(meta.page, this.siteOrigin)
+        source: resolveSourceUrl(meta.page, this.siteOrigin),
+        ...(hdMedia
+          ? {
+              hd: `${this.siteOrigin}/images/${encodePath(hdMedia.hd)}`,
+              ...(hdMedia.wide ? { wide: `${this.siteOrigin}/images/${encodePath(hdMedia.wide)}` } : {}),
+              full: `${this.siteOrigin}/images/${encodePath(hdMedia.full)}`
+            }
+          : {})
       }
     };
     if (typeof opts.score === 'number' && Number.isFinite(opts.score)) {
@@ -312,10 +332,13 @@ export class PublicCatalogService {
     if (filters.hasAbout && !this.pool.hasAbout(meta.file)) {
       return false;
     }
+    if (filters.hasHd && !this.pool.hasHd(meta.file)) {
+      return false;
+    }
     return true;
   }
 
-  private activeFilterSummary(filters: SearchFilters): Record<string, string | number | boolean> {
+  private activeFilterSummary(filters: SearchFilters, minScore?: number): Record<string, string | number | boolean> {
     const out: Record<string, string | number | boolean> = {};
     if (filters.orientation) out.orientation = filters.orientation;
     if (typeof filters.minAspect === 'number') out.minAspect = filters.minAspect;
@@ -330,13 +353,16 @@ export class PublicCatalogService {
     if (typeof filters.yearFrom === 'number') out.yearFrom = filters.yearFrom;
     if (typeof filters.yearTo === 'number') out.yearTo = filters.yearTo;
     if (filters.hasAbout) out.hasAbout = true;
+    if (filters.hasHd) out.hasHd = true;
+    if (typeof minScore === 'number') out.minScore = minScore;
     return out;
   }
 
   async search(params: PublicSearchParams): Promise<PublicSearchResponse> {
     const q = (params.q ?? '').trim().slice(0, 160);
     const modeRequested: SearchMode = params.mode ?? 'hybrid';
-    const limit = Math.max(1, Math.min(50, Math.floor(params.limit ?? 12)));
+    const minScore = typeof params.minScore === 'number' && Number.isFinite(params.minScore) ? params.minScore : undefined;
+    const limit = Math.max(1, Math.min(100, Math.floor(params.limit ?? 12)));
     const offset = Math.max(0, Math.min(500, Math.floor(params.offset ?? 0)));
     const includeAbout = Boolean(params.includeAbout);
     const filters: SearchFilters = {
@@ -352,9 +378,11 @@ export class PublicCatalogService {
       license: params.license,
       yearFrom: params.yearFrom,
       yearTo: params.yearTo,
-      hasAbout: params.hasAbout
+      hasAbout: params.hasAbout,
+      hasHd: params.hasHd
     };
-    const filterSummary = this.activeFilterSummary(filters);
+    const filterSummary = this.activeFilterSummary(filters, minScore);
+    const hasFilter = Object.keys(this.activeFilterSummary(filters)).length > 0;
 
     if (!q) {
       const matched = this.pool.all().filter(p => this.matchesFilters(p, filters));
@@ -393,10 +421,22 @@ export class PublicCatalogService {
       candidates.push({ meta, score, match });
     };
 
+    const scoreClip = async () => {
+      if (!this.clipSearch.available) return [];
+      const hits = hasFilter
+        ? await this.clipSearch.searchScoredRows(
+            q,
+            this.pool.all().filter(p => this.matchesFilters(p, filters)).map(p => p.row),
+            400
+          )
+        : await this.clipSearch.searchScored(q, 400);
+      return minScore !== undefined ? hits.filter(h => h.score >= minScore) : hits;
+    };
+
     let modeUsed: SearchMode = modeRequested;
 
     if (modeRequested === 'visual') {
-      const hits = this.clipSearch.available ? await this.clipSearch.searchScored(q, 400) : [];
+      const hits = await scoreClip();
       for (const hit of hits) pushRow(hit.row, 'visual', hit.score);
     } else if (modeRequested === 'text' || !this.clipSearch.available) {
       modeUsed = 'text';
@@ -419,11 +459,11 @@ export class PublicCatalogService {
         // Fall back to CLIP visual search only when structured matching yields zero results after filters,
         // keeping `total` invariant across pagination pages.
         if (candidates.length === 0) {
-          const hits = await this.clipSearch.searchScored(q, 400);
+          const hits = await scoreClip();
           for (const hit of hits) pushRow(hit.row, 'visual', hit.score);
         }
       } else {
-        const clipHits = await this.clipSearch.searchScored(q, 400);
+        const clipHits = await scoreClip();
         const textSet = new Set<number>(textResult?.rows ?? []);
         // Boost paintings that match both CLIP visual similarity and text metadata.
         const rankedVisual = clipHits
@@ -438,7 +478,7 @@ export class PublicCatalogService {
         for (const item of rankedVisual) {
           pushRow(item.row, item.match, item.score);
         }
-        if (textResult) {
+        if (textResult && minScore === undefined) {
           for (const row of textResult.rows) pushRow(row, 'text');
         }
       }
@@ -645,6 +685,8 @@ function parseFiltersFromQuery(query: Record<string, unknown>): SearchFilters {
 
   const hasAbout = parseOptionalBool(query.hasAbout);
   if (hasAbout !== undefined) filters.hasAbout = hasAbout;
+  const hasHd = parseOptionalBool(query.hasHd);
+  if (hasHd !== undefined) filters.hasHd = hasHd;
   return filters;
 }
 
@@ -668,8 +710,9 @@ export function buildOpenApiSpec(service: PublicCatalogService): Record<string, 
           parameters: [
             { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Visual mood, subject, artist, title, or style (e.g. "moonlit calm sea", "Vermeer", "Danish Golden Age"). Optional when filtering.' },
             { name: 'mode', in: 'query', schema: { type: 'string', enum: ['hybrid', 'visual', 'text'], default: 'hybrid' }, description: 'Search mode. "hybrid" combines CLIP visual similarity with artist/title/style matching.' },
-            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 12 } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 12 } },
             { name: 'offset', in: 'query', schema: { type: 'integer', minimum: 0, maximum: 500, default: 0 } },
+            { name: 'minScore', in: 'query', schema: { type: 'number' }, description: 'Minimum CLIP cosine similarity cutoff for visual/hybrid queries (e.g. 0.23).' },
             { name: 'orientation', in: 'query', schema: { type: 'string', enum: ['portrait', 'landscape', 'square'] } },
             { name: 'minAspect', in: 'query', schema: { type: 'number' }, description: 'Minimum width/height ratio (e.g. 1.4 for wide banners, 3 for panoramas).' },
             { name: 'maxAspect', in: 'query', schema: { type: 'number' }, description: 'Maximum width/height ratio.' },
@@ -683,6 +726,7 @@ export function buildOpenApiSpec(service: PublicCatalogService): Record<string, 
             { name: 'yearFrom', in: 'query', schema: { type: 'integer' } },
             { name: 'yearTo', in: 'query', schema: { type: 'integer' } },
             { name: 'hasAbout', in: 'query', schema: { type: 'boolean' }, description: 'Only return paintings that include museum curator notes/facts.' },
+            { name: 'hasHd', in: 'query', schema: { type: 'boolean' }, description: 'Only return curated Tessarum paintings that include 1920px HD, 1920x1080 wide crop, and 4K full URLs.' },
             { name: 'includeAbout', in: 'query', schema: { type: 'boolean', default: false }, description: 'Include museum notes, medium, size, and artist biography in each result.' }
           ],
           responses: {
@@ -882,7 +926,7 @@ curl "${origin}/boards/api/v1/collections"
 ## Endpoints
 
 - \`GET ${origin}/boards/api/v1/search\`
-  - Query params: \`q\`, \`mode\` (\`hybrid\` | \`visual\` | \`text\`), \`limit\` (1–50, default 12), \`offset\`, \`orientation\` (\`portrait\` | \`landscape\` | \`square\`), \`minAspect\`, \`maxAspect\`, \`minWidth\`, \`minHeight\`, \`style\`, \`museum\`, \`artist\`, \`medium\`, \`license\` (\`all\` | \`public-domain\` | \`cc0\`), \`yearFrom\`, \`yearTo\`, \`hasAbout\` (\`true\`), \`includeAbout\` (\`true\`).
+  - Query params: \`q\`, \`mode\` (\`hybrid\` | \`visual\` | \`text\`), \`minScore\` (CLIP similarity cutoff, e.g. \`0.23\`), \`limit\` (1–100, default 12), \`offset\`, \`orientation\` (\`portrait\` | \`landscape\` | \`square\`), \`minAspect\`, \`maxAspect\`, \`minWidth\`, \`minHeight\`, \`style\`, \`museum\`, \`artist\`, \`medium\`, \`license\` (\`all\` | \`public-domain\` | \`cc0\`), \`yearFrom\`, \`yearTo\`, \`hasAbout\` (\`true\`), \`hasHd\` (\`true\`, curated 1920px / 1920x1080 / 4K works), \`includeAbout\` (\`true\`).
 - \`GET ${origin}/boards/api/v1/paintings/:id\`
   - Returns painting metadata, museum curator notes (\`about.text\`, \`about.fact\`, \`about.medium\`, \`about.size\`, \`about.artist\`), and \`similar\` visually related paintings.
 - \`GET ${origin}/boards/api/v1/paintings/:id/similar\`
@@ -998,10 +1042,12 @@ export function createPublicApiRouter({ service, disableRateLimit }: PublicApiRo
       let filters: SearchFilters;
       let limit: number | undefined;
       let offset: number | undefined;
+      let minScore: number | undefined;
       try {
         filters = parseFiltersFromQuery(req.query as Record<string, unknown>);
         limit = parseOptionalNumber(req.query.limit, 'limit');
         offset = parseOptionalNumber(req.query.offset, 'offset');
+        minScore = parseOptionalNumber(req.query.minScore, 'minScore');
       } catch (err) {
         return res.status(400).json({ error: (err as Error).message });
       }
@@ -1009,6 +1055,7 @@ export function createPublicApiRouter({ service, disableRateLimit }: PublicApiRo
       const result = await service.search({
         q,
         mode,
+        minScore,
         limit,
         offset,
         includeAbout,

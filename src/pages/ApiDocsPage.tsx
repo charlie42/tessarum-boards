@@ -146,13 +146,13 @@ export function ApiDocsPage() {
               </td>
               <td>
                 Hybrid CLIP + text search. Params: <code>q</code>, <code>mode</code> (<code>hybrid</code>|
-                <code>visual</code>|<code>text</code>), <code>limit</code> (1–50), <code>offset</code>,{' '}
-                <code>orientation</code> (<code>portrait</code>|<code>landscape</code>|<code>square</code>),{' '}
-                <code>minAspect</code>, <code>maxAspect</code>, <code>minWidth</code>, <code>minHeight</code>,{' '}
-                <code>style</code>, <code>museum</code>, <code>artist</code>, <code>medium</code>,{' '}
-                <code>license</code> (<code>all</code>|<code>public-domain</code>|
+                <code>visual</code>|<code>text</code>), <code>minScore</code>, <code>limit</code> (1–100),{' '}
+                <code>offset</code>, <code>orientation</code> (<code>portrait</code>|<code>landscape</code>|
+                <code>square</code>), <code>minAspect</code>, <code>maxAspect</code>, <code>minWidth</code>,{' '}
+                <code>minHeight</code>, <code>style</code>, <code>museum</code>, <code>artist</code>,{' '}
+                <code>medium</code>, <code>license</code> (<code>all</code>|<code>public-domain</code>|
                 <code>cc0</code>), <code>yearFrom</code>, <code>yearTo</code>, <code>hasAbout</code>,{' '}
-                <code>includeAbout</code>.
+                <code>hasHd</code>, <code>includeAbout</code>.
               </td>
             </tr>
             <tr>

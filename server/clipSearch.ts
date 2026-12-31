@@ -36,6 +36,8 @@ export class ClipVisualSearch {
   private rows = 0;
   private sessionPromise: Promise<ort.InferenceSession> | null = null;
   private tokenizerPromise: Promise<PreTrainedTokenizer> | null = null;
+  private vecCache = new Map<string, Float32Array>();
+  private vecInFlight = new Map<string, Promise<Float32Array>>();
   private cache = new Map<string, ClipHit[]>();
   private inFlight = new Map<string, Promise<ClipHit[]>>();
   private active = 0;
@@ -117,37 +119,24 @@ export class ClipVisualSearch {
 
   isCached(rawQuery: string): boolean {
     const query = rawQuery.trim().slice(0, 160).toLowerCase();
-    return query.length > 0 && this.cache.has(query);
+    return query.length > 0 && (this.cache.has(query) || this.vecCache.has(query));
   }
 
-  async searchScored(rawQuery: string, limit = 120): Promise<ClipHit[]> {
-    if (!this.available) return [];
-    const query = rawQuery.trim().slice(0, 160);
-    if (!query) return [];
+  private async getQueryVector(query: string, cacheKey: string): Promise<Float32Array> {
+    const cached = this.vecCache.get(cacheKey);
+    if (cached) return cached;
 
-    const cacheKey = query.toLowerCase();
-    const cached = this.cache.get(cacheKey);
-    if (cached) return cached.slice(0, limit);
-
-    let pending = this.inFlight.get(cacheKey);
+    let pending = this.vecInFlight.get(cacheKey);
     if (!pending) {
-      pending = this.runWithSlot(() => this.compute(query, cacheKey)).finally(() => {
-        this.inFlight.delete(cacheKey);
+      pending = this.runWithSlot(() => this.encodeQuery(query, cacheKey)).finally(() => {
+        this.vecInFlight.delete(cacheKey);
       });
-      this.inFlight.set(cacheKey, pending);
+      this.vecInFlight.set(cacheKey, pending);
     }
-
-    const topHits = await pending;
-    return topHits.slice(0, limit);
+    return pending;
   }
 
-  async search(rawQuery: string, limit = 120): Promise<number[]> {
-    const hits = await this.searchScored(rawQuery, limit);
-    return hits.map(h => h.row);
-  }
-
-  private async compute(query: string, cacheKey: string): Promise<ClipHit[]> {
-    const embeds = this.ensureEmbeds();
+  private async encodeQuery(query: string, cacheKey: string): Promise<Float32Array> {
     const [tokenizer, session] = await Promise.all([this.getTokenizer(), this.getSession()]);
 
     // Light art-domain prompt blend works reliably across subjects, colors, and moods.
@@ -172,6 +161,63 @@ export class ClipVisualSearch {
     for (let d = 0; d < DIMS; d += 1) vecNorm += vec[d] ** 2;
     vecNorm = Math.sqrt(vecNorm) || 1;
     for (let d = 0; d < DIMS; d += 1) vec[d] /= vecNorm;
+
+    if (this.vecCache.size >= MAX_CACHE) {
+      const oldest = this.vecCache.keys().next().value;
+      if (oldest) this.vecCache.delete(oldest);
+    }
+    this.vecCache.set(cacheKey, vec);
+    return vec;
+  }
+
+  async searchScoredRows(rawQuery: string, candidateRows: readonly number[], limit = 200): Promise<ClipHit[]> {
+    if (!this.available || candidateRows.length === 0) return [];
+    const query = rawQuery.trim().slice(0, 160);
+    if (!query) return [];
+
+    const embeds = this.ensureEmbeds();
+    const vec = await this.getQueryVector(query, query.toLowerCase());
+    const scored: ClipHit[] = [];
+    for (const row of candidateRows) {
+      if (row < 0 || row >= this.rows) continue;
+      let dot = 0;
+      const off = row * DIMS;
+      for (let d = 0; d < DIMS; d += 1) dot += vec[d] * embeds[off + d];
+      scored.push({ row, score: dot });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit);
+  }
+
+  async searchScored(rawQuery: string, limit = 120): Promise<ClipHit[]> {
+    if (!this.available) return [];
+    const query = rawQuery.trim().slice(0, 160);
+    if (!query) return [];
+
+    const cacheKey = query.toLowerCase();
+    const cached = this.cache.get(cacheKey);
+    if (cached) return cached.slice(0, limit);
+
+    let pending = this.inFlight.get(cacheKey);
+    if (!pending) {
+      pending = this.compute(query, cacheKey).finally(() => {
+        this.inFlight.delete(cacheKey);
+      });
+      this.inFlight.set(cacheKey, pending);
+    }
+
+    const topHits = await pending;
+    return topHits.slice(0, limit);
+  }
+
+  async search(rawQuery: string, limit = 120): Promise<number[]> {
+    const hits = await this.searchScored(rawQuery, limit);
+    return hits.map(h => h.row);
+  }
+
+  private async compute(query: string, cacheKey: string): Promise<ClipHit[]> {
+    const embeds = this.ensureEmbeds();
+    const vec = await this.getQueryVector(query, cacheKey);
 
     const scored: [number, number][] = new Array(this.rows);
     for (let row = 0; row < this.rows; row += 1) {

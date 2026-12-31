@@ -55,6 +55,8 @@ const MCP_TOOLS = [
         yearFrom: { type: 'integer', description: 'Minimum creation year.' },
         yearTo: { type: 'integer', description: 'Maximum creation year.' },
         hasAbout: { type: 'boolean', description: 'Only return paintings that have museum curator notes and facts.' },
+        hasHd: { type: 'boolean', description: 'Only return curated Tessarum paintings with 1920px HD, 1920x1080 wide crop, and 4K full URLs.' },
+        minScore: { type: 'number', description: 'Minimum CLIP cosine similarity cutoff for visual/hybrid queries (e.g. 0.23).' },
         includeAbout: { type: 'boolean', description: 'Include museum curator notes, medium, size, and artist biography in results.' }
       }
     }
@@ -141,6 +143,7 @@ function extractFilters(args: Record<string, unknown>): SearchFilters {
   if (typeof args.yearFrom === 'number' && Number.isFinite(args.yearFrom)) filters.yearFrom = Math.floor(args.yearFrom);
   if (typeof args.yearTo === 'number' && Number.isFinite(args.yearTo)) filters.yearTo = Math.floor(args.yearTo);
   if (typeof args.hasAbout === 'boolean') filters.hasAbout = args.hasAbout;
+  if (typeof args.hasHd === 'boolean') filters.hasHd = args.hasHd;
   return filters;
 }
 
@@ -163,10 +166,12 @@ async function callTool(
     const mode: SearchMode =
       args.mode === 'visual' || args.mode === 'text' || args.mode === 'hybrid' ? args.mode : 'hybrid';
     const limit = typeof args.limit === 'number' && Number.isFinite(args.limit) ? Math.min(30, Math.max(1, args.limit)) : 8;
+    const minScore = typeof args.minScore === 'number' && Number.isFinite(args.minScore) ? args.minScore : undefined;
     const includeAbout = args.includeAbout === true;
     const data = await service.search({
       q: query,
       mode,
+      minScore,
       limit,
       includeAbout,
       ...extractFilters(args)

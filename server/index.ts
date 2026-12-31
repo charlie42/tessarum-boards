@@ -315,7 +315,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 <pre><code>claude mcp add --transport http tessarum ${escapeHtml(mcp)}</code></pre>
 <h2>Endpoints</h2>
 <ul>
-<li><code>GET /boards/api/v1/search</code>: hybrid CLIP semantic + text search (<code>q</code>, <code>mode</code>, <code>limit</code>, <code>offset</code>, <code>orientation</code>, <code>minAspect</code>, <code>maxAspect</code>, <code>minWidth</code>, <code>minHeight</code>, <code>style</code>, <code>museum</code>, <code>artist</code>, <code>medium</code>, <code>license</code>, <code>yearFrom</code>, <code>yearTo</code>, <code>hasAbout</code>, <code>includeAbout</code>).</li>
+<li><code>GET /boards/api/v1/search</code>: hybrid CLIP semantic + text search (<code>q</code>, <code>mode</code>, <code>minScore</code>, <code>limit</code>, <code>offset</code>, <code>orientation</code>, <code>minAspect</code>, <code>maxAspect</code>, <code>minWidth</code>, <code>minHeight</code>, <code>style</code>, <code>museum</code>, <code>artist</code>, <code>medium</code>, <code>license</code>, <code>yearFrom</code>, <code>yearTo</code>, <code>hasAbout</code>, <code>hasHd</code>, <code>includeAbout</code>).</li>
 <li><code>GET /boards/api/v1/paintings/:id</code>: full metadata, museum curator notes (<code>about</code>), licence status, image URLs, and visually similar paintings.</li>
 <li><code>GET /boards/api/v1/paintings/:id/similar</code>: visually similar paintings with optional <code>excludeSameArtist=true</code>, <code>orientation</code>, and <code>license</code> filters.</li>
 <li><code>GET /boards/api/v1/random</code>: filtered random paintings with optional <code>seed</code>.</li>

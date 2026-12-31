@@ -42,6 +42,42 @@ export interface PaintingAbout {
   artist?: string;
 }
 
+export interface HdMedia {
+  hd: string;
+  hdWidth: number;
+  hdHeight: number;
+  wide?: string;
+  full: string;
+  fullWidth: number;
+  fullHeight: number;
+}
+
+interface ManifestCopy {
+  file: string;
+  width: number;
+  height: number;
+}
+
+interface ManifestVariant {
+  file?: string;
+  width?: number;
+  height?: number;
+  copies?: ManifestCopy[];
+  crops?: {
+    wide?: {
+      file?: string;
+      copies?: ManifestCopy[];
+    };
+  };
+}
+
+interface ManifestEntry extends ManifestVariant {
+  ref: string;
+  scan?: ManifestVariant;
+}
+
+const TS_REF_RE = /^ts-(vl-\d+)\.jpg$/;
+
 type RawItem = [string, string, string, string, string, string, number?, number?];
 
 interface RawIndex {
@@ -145,6 +181,9 @@ export class PaintingPool {
   private indexCheckedAt = 0;
   private aboutStamp = -1;
   private aboutCheckedAt = 0;
+  private manifestStamp = -1;
+  private manifestCheckedAt = 0;
+  private hdByRef = new Map<string, HdMedia>();
   private embedsStamp = -1;
   private embedsCheckedAt = 0;
   private embedDims = 0;
@@ -431,5 +470,58 @@ export class PaintingPool {
   getAbout(file: string): PaintingAbout | null {
     this.refreshAbout();
     return Object.hasOwn(this.aboutWorks, file) ? this.aboutWorks[file] : null;
+  }
+
+  private refreshManifest() {
+    const now = Date.now();
+    if (this.manifestCheckedAt > 0 && now - this.manifestCheckedAt < STAT_TTL_MS) return;
+    this.manifestCheckedAt = now;
+    const manifestPath = path.join(path.dirname(this.swipeDir), 'manifest', 'museum.json');
+    try {
+      const stamp = fs.statSync(manifestPath).mtimeMs;
+      if (stamp === this.manifestStamp) return;
+      const entries = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ManifestEntry[];
+      const map = new Map<string, HdMedia>();
+      for (const entry of entries) {
+        if (!entry?.ref) continue;
+        // Original non-dimmed scan lives in `entry.scan` for dimmed works, or directly on `entry`.
+        const scan = entry.scan ?? entry;
+        if (!scan.file) continue;
+        const copies = Array.isArray(scan.copies) ? scan.copies : [];
+        const plateHd =
+          copies.find(c => Math.max(c.width, c.height) >= 1800) ??
+          (copies.length ? copies[copies.length - 1] : null);
+        const wideCopies = Array.isArray(scan.crops?.wide?.copies) ? scan.crops.wide.copies : [];
+        const wide1920 =
+          wideCopies.find(c => c.width === 1920) ??
+          wideCopies.find(c => c.width >= 1800) ??
+          null;
+        map.set(entry.ref, {
+          hd: plateHd?.file ?? scan.file,
+          hdWidth: plateHd?.width ?? scan.width ?? 1920,
+          hdHeight: plateHd?.height ?? scan.height ?? 1080,
+          ...(wide1920?.file ? { wide: wide1920.file } : {}),
+          full: scan.file,
+          fullWidth: scan.width ?? plateHd?.width ?? 1920,
+          fullHeight: scan.height ?? plateHd?.height ?? 1080
+        });
+      }
+      this.hdByRef = map;
+      this.manifestStamp = stamp;
+    } catch {
+      this.hdByRef = new Map();
+      this.manifestStamp = -1;
+    }
+  }
+
+  getHdMedia(file: string): HdMedia | null {
+    const match = TS_REF_RE.exec(file);
+    if (!match) return null;
+    this.refreshManifest();
+    return this.hdByRef.get(match[1]) ?? null;
+  }
+
+  hasHd(file: string): boolean {
+    return this.getHdMedia(file) !== null;
   }
 }
