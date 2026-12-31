@@ -12,6 +12,30 @@ No ads, no AI-generated images. The visual taste engine runs locally in the brow
 - **Simple boards:** one Save button per painting, a board checklist everywhere, shareable boards (`/b/<code>`), public curator profiles (`/u/<handle>`), hand-picked Featured boards on Explore, and server-rendered Open Graph collage previews (`sharp`).
 - **Zero-friction start + optional sign-in:** guests save immediately via a server cookie, with optional Google or email/password sign-in (`better-auth` + SQLite) to sync across devices.
 - **Privacy-friendly server analytics:** lightweight TSV request logs with no cookies, no IP storage, masked share codes, and no third-party scripts.
+- **Public search API & MCP for LLMs:** free, unauthenticated JSON API (`/boards/api/v1/*`), OpenAPI 3.1 spec (`/boards/api/v1/openapi.json`), `/boards/api/llms.txt`, and a stateless Streamable HTTP MCP server (`/boards/api/mcp`) with hybrid CLIP + text search, aspect-ratio & CC0 licence filters, random picks, curator notes, and visual similarity.
+
+## Public API & MCP
+
+No API key required (CORS `*` enabled on `/boards/api/v1/*`, `/boards/api/mcp`, and preview images):
+
+```bash
+# Hybrid visual + text search with orientation and CC0 licence filters
+curl "http://127.0.0.1:3100/boards/api/v1/search?q=moonlit+sea&orientation=landscape&license=cc0&limit=5"
+
+# Random paintings with museum notes (great for flashcards)
+curl "http://127.0.0.1:3100/boards/api/v1/random?style=Impressionism&hasAbout=true&includeAbout=true&limit=5"
+
+# Details + curator notes + visually similar works
+curl "http://127.0.0.1:3100/boards/api/v1/paintings/<id>?similarLimit=6"
+
+# Discovery docs & Agent Skill
+curl "http://127.0.0.1:3100/boards/api/llms.txt"
+curl "http://127.0.0.1:3100/boards/api/v1/openapi.json"
+curl "http://127.0.0.1:3100/boards/api/skill.md"
+curl "http://127.0.0.1:3100/boards/api/mcp.json"
+```
+
+Human-readable API docs live at `/boards/docs`. MCP clients supporting Streamable HTTP can connect directly to `http://127.0.0.1:3100/boards/api/mcp` (tools: `search_paintings`, `get_painting`, `find_similar_paintings`, `random_paintings`, `list_collections`), and [`server.json`](./server.json) is ready for publishing to the official MCP Registry.
 
 ## Quickstart
 
@@ -35,7 +59,7 @@ Text and artist search work out of the box. To enable visual mood/subject search
 
 ## Adding a museum
 
-Schools & styles on the Taste Card come from a hand-made artist list in `src/lib/styles.ts`, because museum data has no style field. **After adding a museum to `images/swipe/index.json`, place its new artists in that list:**
+Schools & styles on the Taste Card come from a hand-made artist list in `server/shared/styles.ts`, because museum data has no style field. **After adding a museum to `images/swipe/index.json`, place its new artists in that list:**
 
 ```bash
 yarn styles:missing                 # label coverage per museum

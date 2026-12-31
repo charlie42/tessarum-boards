@@ -5,8 +5,14 @@ import * as ort from 'onnxruntime-node';
 
 const DIMS = 512;
 const MAX_CACHE = 400;
+const CACHE_TOP_ROWS = 400;
 const MAX_CONCURRENT = 2;
 const TOKENIZER_ID = 'laion/CLIP-ViT-B-16-laion2B-s34B-b88K';
+
+export interface ClipHit {
+  row: number;
+  score: number;
+}
 
 function halfToFloat(h: number): number {
   const s = (h & 0x8000) >> 15;
@@ -30,8 +36,8 @@ export class ClipVisualSearch {
   private rows = 0;
   private sessionPromise: Promise<ort.InferenceSession> | null = null;
   private tokenizerPromise: Promise<PreTrainedTokenizer> | null = null;
-  private cache = new Map<string, number[]>();
-  private inFlight = new Map<string, Promise<number[]>>();
+  private cache = new Map<string, ClipHit[]>();
+  private inFlight = new Map<string, Promise<ClipHit[]>>();
   private active = 0;
   private waitQueue: (() => void)[] = [];
 
@@ -109,7 +115,12 @@ export class ClipVisualSearch {
     }
   }
 
-  async search(rawQuery: string, limit = 120): Promise<number[]> {
+  isCached(rawQuery: string): boolean {
+    const query = rawQuery.trim().slice(0, 160).toLowerCase();
+    return query.length > 0 && this.cache.has(query);
+  }
+
+  async searchScored(rawQuery: string, limit = 120): Promise<ClipHit[]> {
     if (!this.available) return [];
     const query = rawQuery.trim().slice(0, 160);
     if (!query) return [];
@@ -126,11 +137,16 @@ export class ClipVisualSearch {
       this.inFlight.set(cacheKey, pending);
     }
 
-    const topRows = await pending;
-    return topRows.slice(0, limit);
+    const topHits = await pending;
+    return topHits.slice(0, limit);
   }
 
-  private async compute(query: string, cacheKey: string): Promise<number[]> {
+  async search(rawQuery: string, limit = 120): Promise<number[]> {
+    const hits = await this.searchScored(rawQuery, limit);
+    return hits.map(h => h.row);
+  }
+
+  private async compute(query: string, cacheKey: string): Promise<ClipHit[]> {
     const embeds = this.ensureEmbeds();
     const [tokenizer, session] = await Promise.all([this.getTokenizer(), this.getSession()]);
 
@@ -166,12 +182,12 @@ export class ClipVisualSearch {
     }
     scored.sort((a, b) => b[0] - a[0]);
 
-    const topRows = scored.slice(0, 200).map(([, row]) => row);
+    const topHits: ClipHit[] = scored.slice(0, CACHE_TOP_ROWS).map(([score, row]) => ({ row, score }));
     if (this.cache.size >= MAX_CACHE) {
       const oldest = this.cache.keys().next().value;
       if (oldest) this.cache.delete(oldest);
     }
-    this.cache.set(cacheKey, topRows);
-    return topRows;
+    this.cache.set(cacheKey, topHits);
+    return topHits;
   }
 }

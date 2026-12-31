@@ -224,14 +224,31 @@ function isOwner(req: Request): boolean {
     .some(pair => pair.trim() === `${OWNER_COOKIE}=1`);
 }
 
+function stripTrailingSlash(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') || '/' : pathname;
+}
+
+function isApiOrDiscoveryPath(pathname: string): boolean {
+  const p = stripTrailingSlash(pathname);
+  return (
+    p === '/boards/api' ||
+    p.startsWith('/boards/api/') ||
+    p === '/llms.txt' ||
+    p === '/boards/llms.txt' ||
+    p === '/.well-known/mcp.json' ||
+    p === '/boards/.well-known/mcp.json'
+  );
+}
+
 function isOwnerMarkablePage(req: Request, pathname: string): boolean {
   if (req.method !== 'GET') return false;
+  const p = stripTrailingSlash(pathname);
   if (
-    pathname.startsWith('/boards/api/') ||
-    pathname.startsWith('/boards-assets/') ||
-    pathname.startsWith('/images/') ||
-    pathname.startsWith('/swipe/data/') ||
-    pathname === '/boards-favicon.svg'
+    isApiOrDiscoveryPath(p) ||
+    p.startsWith('/boards-assets/') ||
+    p.startsWith('/images/') ||
+    p.startsWith('/swipe/data/') ||
+    p === '/boards-favicon.svg'
   ) {
     return false;
   }
@@ -259,7 +276,7 @@ function sourceOf(req: Request): string {
 function kindOf(pathname: string, res: Response): string {
   if (res.statusCode === 404) return 'miss';
   if (pathname.startsWith('/images/') || pathname.startsWith('/boards/api/og/')) return 'image';
-  if (pathname.startsWith('/boards/api/')) return 'api';
+  if (isApiOrDiscoveryPath(pathname)) return 'api';
   return String(res.getHeader('content-type') || '').includes('text/html') ? 'page' : 'asset';
 }
 
@@ -304,11 +321,15 @@ export function createJournal(logDir: string): RequestHandler {
     }
     const safePath = maskPath(decodedPathname);
     let loggedPath = safePath;
-    if (safePath.replace(/\/+$/, '') === '/boards/api/search/visual' && typeof req.query?.q === 'string') {
+    const normalizedSafePath = safePath.replace(/\/+$/, '');
+    if (
+      (normalizedSafePath === '/boards/api/search/visual' || normalizedSafePath === '/boards/api/v1/search') &&
+      typeof req.query?.q === 'string'
+    ) {
       const q = Array.from(clean(req.query.q)).slice(0, 100).join('');
       if (q) {
         try {
-          loggedPath = `/boards/api/search/visual?q=${encodeURIComponent(q)}`;
+          loggedPath = `${normalizedSafePath}?q=${encodeURIComponent(q)}`;
         } catch {
           // Never let malformed query encoding fail a request.
         }

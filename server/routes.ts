@@ -61,6 +61,7 @@ export function createApiRouter({
   const visualSearchLimiter = makeLimiter(disableRateLimit, 60_000, 60);
   const ogLimiter = makeLimiter(disableRateLimit, 60_000, 60);
   const writeLimiter = makeLimiter(disableRateLimit, 60_000, 180);
+  const swipeLimiter = makeLimiter(disableRateLimit, 60_000, 360);
   const tasteCardLimiter = makeLimiter(disableRateLimit, 15 * 60_000, 30);
 
   function cacheOg(key: string, stamp: number, buf: Buffer) {
@@ -158,9 +159,14 @@ export function createApiRouter({
     return { ownerId: `guest:${fresh}`, isGuest: true, user: null };
   }
 
-  // Rate-limit mutating requests across the API.
+  // Rate-limit mutating requests across the API. Swiping and single-swipe undo
+  // get a higher bucket so fast keyboard swipers (←/→) don't trip the general write cap.
   router.use((req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+    const isSwipeAction =
+      (req.method === 'POST' && /^\/swipe\/?$/i.test(req.path)) ||
+      (req.method === 'DELETE' && /^\/swipe\/[^/]+\/?$/i.test(req.path));
+    if (isSwipeAction) return swipeLimiter(req, res, next);
     return writeLimiter(req, res, next);
   });
 
@@ -511,7 +517,8 @@ export function createApiRouter({
   const PREFERRED_SITE_OG: Record<string, string[]> = {
     boards: ['ts-vl-0263.jpg', 'ts-vl-0036.jpg', 'ts-vl-0178.jpg', 'ts-vl-0226.jpg'],
     swipe: ['ts-vl-0262.jpg', 'ts-vl-0256.jpg', 'ts-vl-0091.jpg', 'ts-vl-0025.jpg'],
-    about: ['ts-vl-0495.jpg', 'ts-vl-0043.jpg', 'ts-vl-0037.jpg', 'ts-vl-0065.jpg']
+    about: ['ts-vl-0495.jpg', 'ts-vl-0043.jpg', 'ts-vl-0037.jpg', 'ts-vl-0065.jpg'],
+    api: ['ts-vl-0256.jpg', 'ts-vl-0036.jpg', 'ts-vl-0495.jpg', 'ts-vl-0178.jpg']
   };
 
   function pickSiteOgFiles(kind: string, offset: number): string[] {
@@ -572,7 +579,14 @@ export function createApiRouter({
                   title: 'Visual discovery for museum art',
                   subtitle: `${approx} public-domain paintings from seven open archives.`
                 }
-              : null;
+              : kind === 'api'
+                ? {
+                    offset: 9,
+                    eyebrow: 'Public API & MCP',
+                    title: 'Visual art search for LLMs',
+                    subtitle: `Free CLIP + text search over ${approx} public-domain paintings. No API key.`
+                  }
+                : null;
       if (!spec) return res.status(404).end();
       const files = pickSiteOgFiles(kind, spec.offset);
       const buf = await renderOgOnce(`s:${kind}`, count, () =>

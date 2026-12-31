@@ -55,6 +55,15 @@ export function AboutPage() {
         synced across devices or to claim a public curator profile. We run no third-party analytics or ad trackers.
       </p>
 
+      <h2>Free API &amp; MCP for LLMs</h2>
+      <p>
+        You can search the collection programmatically without an API key via the{' '}
+        <Link to="/boards/docs">public API &amp; MCP docs</Link> (hybrid CLIP visual + text search, aspect-ratio and CC0
+        licence filters, museum notes, and visual similarity), read the{' '}
+        <a href="/boards/api/llms.txt">llms.txt guide</a> or <a href="/boards/api/v1/openapi.json">OpenAPI spec</a>, or
+        point an MCP client at <code>/boards/api/mcp</code>.
+      </p>
+
       <h2>Open source &amp; contact</h2>
       <p>
         Tessarum Boards is open source under the MIT licence. You can read the code or run your own copy from{' '}

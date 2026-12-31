@@ -12,6 +12,7 @@ export function Header() {
   const isExplore = pathname === '/boards' || pathname.startsWith('/boards/curated');
   const isSwipe = pathname === '/boards/swipe' || pathname === '/swipe';
   const isSaved = pathname === '/boards/saved' || pathname.startsWith('/boards/board/');
+  const isDocs = pathname === '/boards/docs';
   const isAbout = pathname === '/boards/about';
 
   return (
@@ -32,6 +33,9 @@ export function Header() {
         </Link>
         <Link to="/boards/about" className={isAbout ? 'is-active' : undefined}>
           About
+        </Link>
+        <Link to="/boards/docs" className={isDocs ? 'is-active' : undefined}>
+          API
         </Link>
       </nav>
 

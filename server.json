@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.charlie42/tessarum-boards",
+  "title": "Tessarum Boards: Public-Domain Art Search",
+  "description": "Free CLIP visual & text search over 11,000+ public-domain museum paintings (CC0, ratios, notes).",
+  "version": "1.0.0",
+  "websiteUrl": "https://tessarum.com/boards/docs",
+  "repository": {
+    "url": "https://github.com/charlie42/tessarum-boards",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://tessarum.com/boards/api/mcp"
+    }
+  ]
+}

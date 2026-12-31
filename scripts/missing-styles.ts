@@ -1,4 +1,4 @@
-// Lists artists in the painting index that have no school or style in src/lib/styles.ts.
+// Lists artists in the painting index that have no school or style in server/shared/styles.ts.
 // Run it after adding a museum: yarn styles:missing "<museum>"
 import 'dotenv/config';
 import fs from 'node:fs';

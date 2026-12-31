@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildCatalogSearch, type CatalogSearch } from './shared/search.js';
+import { styleOf } from './shared/styles.js';
 
 export interface PaintingMeta {
+  row: number;
   file: string;
   title: string;
   artist: string;
@@ -10,6 +13,16 @@ export interface PaintingMeta {
   page: string;
   width: number;
   height: number;
+}
+
+export interface SimilarHit {
+  row: number;
+  score: number;
+}
+
+export interface CountBucket {
+  name: string;
+  count: number;
 }
 
 export interface CuratedBoard {
@@ -125,18 +138,33 @@ const CURATED_SPECS: {
   }
 ];
 
+const STAT_TTL_MS = 1000;
+
 export class PaintingPool {
   private indexStamp = -1;
+  private indexCheckedAt = 0;
   private aboutStamp = -1;
+  private aboutCheckedAt = 0;
+  private embedsStamp = -1;
+  private embedsCheckedAt = 0;
+  private embedDims = 0;
+  private embedScale = 0;
+  private embeds: Float32Array | null = null;
   private byFile = new Map<string, PaintingMeta>();
   private list: PaintingMeta[] = [];
   private aboutWorks: Record<string, PaintingAbout> = {};
   private curated: CuratedBoard[] = [];
   private sample: PaintingMeta[] = [];
+  private catalogSearch: CatalogSearch | null = null;
+  private stylesSummary: CountBucket[] | null = null;
+  private museumsSummary: CountBucket[] | null = null;
 
   constructor(private readonly swipeDir: string) {}
 
   private refreshIndex() {
+    const now = Date.now();
+    if (this.indexCheckedAt > 0 && now - this.indexCheckedAt < STAT_TTL_MS) return;
+    this.indexCheckedAt = now;
     const file = path.join(this.swipeDir, 'index.json');
     try {
       const stamp = fs.statSync(file).mtimeMs;
@@ -144,8 +172,10 @@ export class PaintingPool {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as RawIndex;
       const map = new Map<string, PaintingMeta>();
       const list: PaintingMeta[] = [];
-      for (const item of raw.items) {
+      for (let row = 0; row < raw.items.length; row += 1) {
+        const item = raw.items[row];
         const meta: PaintingMeta = {
+          row,
           file: item[0],
           title: item[1] || '',
           artist: item[2] || '',
@@ -160,12 +190,28 @@ export class PaintingPool {
       }
       this.byFile = map;
       this.list = list;
+      this.embedDims = Number(raw.dims) || 0;
+      this.embedScale = Number(raw.scale) || 0;
+      this.embeds = null;
+      this.embedsStamp = -1;
+      this.embedsCheckedAt = 0;
+      this.catalogSearch = null;
+      this.stylesSummary = null;
+      this.museumsSummary = null;
       this.curated = this.buildCurated(list);
       this.sample = this.buildSample(list, 24);
       this.indexStamp = stamp;
     } catch {
       this.byFile = new Map();
       this.list = [];
+      this.embedDims = 0;
+      this.embedScale = 0;
+      this.embeds = null;
+      this.embedsStamp = -1;
+      this.embedsCheckedAt = 0;
+      this.catalogSearch = null;
+      this.stylesSummary = null;
+      this.museumsSummary = null;
       this.curated = [];
       this.sample = [];
       this.indexStamp = -1;
@@ -221,6 +267,111 @@ export class PaintingPool {
     return this.byFile.get(file) ?? null;
   }
 
+  getByRow(row: number): PaintingMeta | null {
+    this.refreshIndex();
+    return row >= 0 && row < this.list.length ? this.list[row] : null;
+  }
+
+  all(): readonly PaintingMeta[] {
+    this.refreshIndex();
+    return this.list;
+  }
+
+  getCatalogSearch(): CatalogSearch {
+    this.refreshIndex();
+    if (!this.catalogSearch) {
+      this.catalogSearch = buildCatalogSearch(this.list);
+    }
+    return this.catalogSearch;
+  }
+
+  listStyles(): CountBucket[] {
+    this.refreshIndex();
+    if (!this.stylesSummary) {
+      const counts = new Map<string, number>();
+      for (const p of this.list) {
+        const style = styleOf(p);
+        if (style) counts.set(style, (counts.get(style) ?? 0) + 1);
+      }
+      this.stylesSummary = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ name, count }));
+    }
+    return this.stylesSummary;
+  }
+
+  listMuseums(limit = 30): CountBucket[] {
+    this.refreshIndex();
+    if (!this.museumsSummary) {
+      const counts = new Map<string, number>();
+      for (const p of this.list) {
+        if (!p.museum) continue;
+        // Strip accession/catalogue suffixes like "Cleveland Museum of Art, 1930.197.a"
+        const base = p.museum.replace(/,\s*[A-Z.\s]*\d.*$/, '').trim();
+        if (!base) continue;
+        counts.set(base, (counts.get(base) ?? 0) + 1);
+      }
+      this.museumsSummary = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ name, count }));
+    }
+    return this.museumsSummary.slice(0, limit);
+  }
+
+  private ensureEmbeds(): Float32Array | null {
+    this.refreshIndex();
+    if (this.embedDims <= 0 || this.embedScale <= 0 || this.list.length === 0) return null;
+    const now = Date.now();
+    if (this.embedsCheckedAt > 0 && now - this.embedsCheckedAt < STAT_TTL_MS) return this.embeds;
+    this.embedsCheckedAt = now;
+    const embedsPath = path.join(this.swipeDir, 'embeds.bin');
+    try {
+      const stat = fs.statSync(embedsPath);
+      if (this.embeds && stat.mtimeMs === this.embedsStamp) return this.embeds;
+      const expectedBytes = this.list.length * this.embedDims;
+      if (stat.size !== expectedBytes) {
+        this.embeds = null;
+        this.embedsStamp = -1;
+        return null;
+      }
+      const raw = fs.readFileSync(embedsPath);
+      if (raw.byteLength !== expectedBytes) {
+        this.embeds = null;
+        this.embedsStamp = -1;
+        return null;
+      }
+      const i8 = new Int8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      const floats = new Float32Array(i8.length);
+      const unit = this.embedScale / 127;
+      for (let i = 0; i < i8.length; i += 1) floats[i] = i8[i] * unit;
+      this.embeds = floats;
+      this.embedsStamp = stat.mtimeMs;
+      return floats;
+    } catch {
+      this.embeds = null;
+      this.embedsStamp = -1;
+      return null;
+    }
+  }
+
+  similarRows(row: number, limit = 12): SimilarHit[] {
+    const embeds = this.ensureEmbeds();
+    if (!embeds || row < 0 || row >= this.list.length) return [];
+    const dims = this.embedDims;
+    const total = this.list.length;
+    const targetOff = row * dims;
+    const scored: SimilarHit[] = [];
+    for (let r = 0; r < total; r += 1) {
+      if (r === row) continue;
+      let dot = 0;
+      const off = r * dims;
+      for (let d = 0; d < dims; d += 1) dot += embeds[targetOff + d] * embeds[off + d];
+      scored.push({ row: r, score: dot });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit);
+  }
+
   getMany(files: string[]): PaintingMeta[] {
     this.refreshIndex();
     const out: PaintingMeta[] = [];
@@ -256,18 +407,29 @@ export class PaintingPool {
     return this.sample.slice(0, limit);
   }
 
-  getAbout(file: string): PaintingAbout | null {
+  private refreshAbout() {
+    const now = Date.now();
+    if (this.aboutCheckedAt > 0 && now - this.aboutCheckedAt < STAT_TTL_MS) return;
+    this.aboutCheckedAt = now;
     const aboutPath = path.join(this.swipeDir, 'about.json');
     try {
       const stamp = fs.statSync(aboutPath).mtimeMs;
-      if (stamp !== this.aboutStamp) {
-        this.aboutWorks = JSON.parse(fs.readFileSync(aboutPath, 'utf8')) as Record<string, PaintingAbout>;
-        this.aboutStamp = stamp;
-      }
+      if (stamp === this.aboutStamp) return;
+      this.aboutWorks = JSON.parse(fs.readFileSync(aboutPath, 'utf8')) as Record<string, PaintingAbout>;
+      this.aboutStamp = stamp;
     } catch {
       this.aboutWorks = {};
       this.aboutStamp = -1;
     }
+  }
+
+  hasAbout(file: string): boolean {
+    this.refreshAbout();
+    return Object.hasOwn(this.aboutWorks, file);
+  }
+
+  getAbout(file: string): PaintingAbout | null {
+    this.refreshAbout();
     return Object.hasOwn(this.aboutWorks, file) ? this.aboutWorks[file] : null;
   }
 }

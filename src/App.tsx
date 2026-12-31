@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Header } from './components/Header';
 import { AppProvider, useApp } from './context/AppContext';
 import { AboutPage } from './pages/AboutPage';
+import { ApiDocsPage } from './pages/ApiDocsPage';
 import { BoardPage } from './pages/BoardPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { PaintingPage } from './pages/PaintingPage';
@@ -40,6 +41,7 @@ function AppRoutes() {
       <Route path="/boards/board/:id" element={<BoardPage kind="own" />} />
       <Route path="/boards/curated/:slug" element={<BoardPage kind="curated" />} />
       <Route path="/boards/about" element={<AboutPage />} />
+      <Route path="/boards/docs" element={<ApiDocsPage />} />
       <Route path="/boards/reset-password" element={<ResetPasswordPage />} />
       <Route path="/b/:code" element={<BoardPage kind="shared" />} />
       <Route path="/t/:code" element={<TasteCardPage />} />

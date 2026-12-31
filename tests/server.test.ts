@@ -580,4 +580,71 @@ describe('Server API, boards flow, featured boards, guest->user merge, and secur
       expect(Array.isArray(body.rows)).toBe(true);
     }
   });
+
+  it('gives swipe and swipe-undo a separate 360/min bucket from the 180/min write limiter', async () => {
+    const fx = await createTempImagesFixture();
+    const { app, close } = await createApp({
+      imagesDir: fx.imagesDir,
+      dataDir: fx.imagesDir,
+      dbPath: ':memory:',
+      siteOrigin: 'http://127.0.0.1',
+      authSecret: 'test-secret-must-be-32-characters-long',
+      disableJournal: true,
+      disableRateLimit: false
+    });
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise<void>(resolve => srv.once('listening', resolve));
+    const port = (srv.address() as AddressInfo).port;
+    const url = `http://127.0.0.1:${port}`;
+    try {
+      const file = fx.sampleFiles[0];
+      const sw = await fetch(`${url}${API_BASE}/swipe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file, liked: true })
+      });
+      expect(sw.status).toBe(200);
+      expect(sw.headers.get('ratelimit')).toContain('limit=360');
+      expect(sw.headers.get('ratelimit')).toContain('remaining=359');
+
+      const undo = await fetch(`${url}${API_BASE}/swipe/${encodeURIComponent(file)}`, { method: 'DELETE' });
+      expect(undo.status).toBe(204);
+      expect(undo.headers.get('ratelimit')).toContain('limit=360');
+      expect(undo.headers.get('ratelimit')).toContain('remaining=358');
+
+      // Case variants (Express routes are case-insensitive) must share the same 360/min bucket.
+      const upper = await fetch(`${url}${API_BASE}/SWIPE`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file, liked: false })
+      });
+      expect(upper.status).toBe(200);
+      expect(upper.headers.get('ratelimit')).toContain('limit=360');
+      expect(upper.headers.get('ratelimit')).toContain('remaining=357');
+
+      // Multi-segment /swipe/a/b, reset, and saves stay on the separate 180/min general write bucket.
+      const nested = await fetch(`${url}${API_BASE}/swipe/a/b`, { method: 'DELETE' });
+      expect(nested.status).toBe(404);
+      expect(nested.headers.get('ratelimit')).toContain('limit=180');
+      expect(nested.headers.get('ratelimit')).toContain('remaining=179');
+
+      const reset = await fetch(`${url}${API_BASE}/swipe`, { method: 'DELETE' });
+      expect(reset.status).toBe(204);
+      expect(reset.headers.get('ratelimit')).toContain('limit=180');
+      expect(reset.headers.get('ratelimit')).toContain('remaining=178');
+
+      const save = await fetch(`${url}${API_BASE}/saves`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file })
+      });
+      expect(save.status).toBe(200);
+      expect(save.headers.get('ratelimit')).toContain('limit=180');
+      expect(save.headers.get('ratelimit')).toContain('remaining=177');
+    } finally {
+      await new Promise<void>(resolve => srv.close(() => resolve()));
+      close();
+      fx.cleanup();
+    }
+  });
 });

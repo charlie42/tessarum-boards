@@ -12,8 +12,17 @@ import { ClipVisualSearch } from './clipSearch.js';
 import { BoardsRepo, openDatabase, type PublicProfileView } from './db.js';
 import { HttpError } from './httpError.js';
 import { createJournal } from './journal.js';
+import { createMcpRouter } from './mcp.js';
 import { injectMeta, type PageMeta } from './og.js';
 import { PaintingPool, type CuratedBoard, type PaintingAbout, type PaintingMeta } from './pool.js';
+import {
+  buildLlmsTxt,
+  buildMcpManifest,
+  buildSkillMd,
+  createPublicApiRouter,
+  PublicCatalogService,
+  publicCors
+} from './publicApi.js';
 import { createApiRouter } from './routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -158,7 +167,52 @@ export async function createApp(options: ServerOptions = {}): Promise<{
     Promise.resolve(authHandler(req, res)).catch(next);
   });
 
+  // Mount MCP before app-level express.json() so malformed JSON returns a JSON-RPC -32700 Parse error with CORS headers.
+  const publicCatalog = new PublicCatalogService(pool, clipSearch, siteOrigin);
+  app.use(`${API_BASE}/mcp`, createMcpRouter({ service: publicCatalog, disableRateLimit: options.disableRateLimit }));
+
   app.use(express.json({ limit: '64kb' }));
+
+  const cors = publicCors();
+  const serveLlmsTxt: express.RequestHandler = (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('text/markdown; charset=utf-8').send(buildLlmsTxt(publicCatalog));
+  };
+  const serveSkillMd: express.RequestHandler = (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('text/markdown; charset=utf-8').send(buildSkillMd(publicCatalog));
+  };
+  const serveMcpManifest: express.RequestHandler = (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json(buildMcpManifest(publicCatalog));
+  };
+  app.use(`${API_BASE}/v1`, createPublicApiRouter({ service: publicCatalog, disableRateLimit: options.disableRateLimit }));
+  const llmsPaths = [`${API_BASE}/llms.txt`, '/boards/llms.txt', '/llms.txt'];
+  const mcpManifestPaths = [`${API_BASE}/mcp.json`, '/boards/.well-known/mcp.json', '/.well-known/mcp.json'];
+  const apiRootPaths = [API_BASE, `${API_BASE}/`];
+  app.options([...llmsPaths, `${API_BASE}/skill.md`, ...mcpManifestPaths, ...apiRootPaths], cors);
+  app.get(llmsPaths, cors, serveLlmsTxt);
+  app.get(`${API_BASE}/skill.md`, cors, serveSkillMd);
+  app.get(mcpManifestPaths, cors, serveMcpManifest);
+  app.get(`${API_BASE}/docs`, (_req, res) => res.redirect(302, '/boards/docs'));
+  app.get(apiRootPaths, cors, (req, res) => {
+    res.setHeader('Vary', 'Accept');
+    if (req.accepts(['json', 'html']) === 'html') {
+      return res.redirect(302, '/boards/docs');
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      name: 'Tessarum Boards Public API',
+      version: '1.0.0',
+      docs: `${siteOrigin}/boards/docs`,
+      llmsTxt: `${siteOrigin}/boards/api/llms.txt`,
+      openApi: `${siteOrigin}/boards/api/v1/openapi.json`,
+      skillMd: `${siteOrigin}/boards/api/skill.md`,
+      mcp: `${siteOrigin}/boards/api/mcp`,
+      mcpManifest: `${siteOrigin}/boards/api/mcp.json`,
+      v1: `${siteOrigin}/boards/api/v1`
+    });
+  });
 
   app.use(
     API_BASE,
@@ -200,6 +254,7 @@ export async function createApp(options: ServerOptions = {}): Promise<{
       fallthrough: true,
       maxAge: AN_HOUR * 1000,
       setHeaders: res => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('X-Robots-Tag', 'noindex');
       }
     }),
@@ -236,10 +291,58 @@ export async function createApp(options: ServerOptions = {}): Promise<{
 <p>Paintings are drawn from open public-domain releases by the Rijksmuseum, the National Gallery of Art in Washington, the Cleveland Museum of Art, SMK (the National Gallery of Denmark), the Slovak National Gallery, the Mauritshuis, and Wikimedia Commons, alongside works from the <a href="https://tessarum.com/">Tessarum museum phone wallpaper collection</a>.</p>
 <h2>Accounts &amp; privacy</h2>
 <p>You can browse, swipe, and save boards immediately without creating an account. Each board has a read-only share link you can send to anyone. Sign in with Google or an email and password whenever you want your boards synced across devices or to claim a public curator profile. We run no third-party analytics or ad trackers.</p>
+<h2>Free API &amp; MCP for LLMs</h2>
+<p>You can search the collection programmatically without an API key via the <a href="/boards/docs">public API &amp; MCP docs</a> (visual CLIP + text search, aspect-ratio and CC0 licence filters, museum curator notes, and visual similarity), read the <a href="/boards/api/llms.txt">llms.txt guide</a> or <a href="/boards/api/v1/openapi.json">OpenAPI spec</a>, or connect an MCP client directly to <code>${escapeHtml(siteOrigin)}/boards/api/mcp</code>.</p>
 <h2>Open source &amp; contact</h2>
 <p>Tessarum Boards is open source under the MIT licence. You can read the code or run your own copy from <a href="https://github.com/charlie42/tessarum-boards" target="_blank" rel="noopener noreferrer">the GitHub repository</a>.</p>
 <p>If something looks wrong, <a href="https://github.com/charlie42/tessarum-boards/issues" target="_blank" rel="noopener noreferrer">report a bug</a> on GitHub or write to <a href="mailto:hello@tessarum.com">hello@tessarum.com</a>.</p>
 </main>`;
+  }
+
+  function renderApiDocsHtml(count: number): string {
+    const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    const v1 = `${siteOrigin}/boards/api/v1`;
+    const mcp = `${siteOrigin}/boards/api/mcp`;
+    return `<main class="main main--narrow prose api-docs">
+<h1>Free API for Public-Domain Paintings: Semantic Search, No Key Needed</h1>
+<p>A free, no-API-key JSON API and MCP server for semantic visual (CLIP) and text search across ${countLabel} public-domain museum paintings. Filter by mood, subject, width, aspect ratio (e.g. panoramas), medium/technique, artist, style, year, and CC0 licence. Built for LLM agents, flashcards, and UI design.</p>
+<p><a href="/boards/api/llms.txt">llms.txt</a> · <a href="/boards/api/v1/openapi.json">OpenAPI 3.1</a> · <a href="/boards/api/skill.md">Agent Skill (SKILL.md)</a> · <a href="/boards/api/mcp.json">mcp.json</a> · <a href="/boards/api/v1/collections">Collections JSON</a></p>
+<h2>Quickstart</h2>
+<pre><code>curl "${escapeHtml(v1)}/search?q=moonlit+calm+sea&amp;orientation=landscape&amp;license=cc0&amp;limit=5"</code></pre>
+<pre><code>curl "${escapeHtml(v1)}/random?style=Impressionism&amp;hasAbout=true&amp;includeAbout=true&amp;limit=5"</code></pre>
+<h2>MCP endpoint</h2>
+<p>Connect any Streamable HTTP MCP client directly to <code>${escapeHtml(mcp)}</code> (no API key). Tools: <code>search_paintings</code>, <code>get_painting</code>, <code>find_similar_paintings</code>, <code>random_paintings</code>, <code>list_collections</code>.</p>
+<pre><code>claude mcp add --transport http tessarum ${escapeHtml(mcp)}</code></pre>
+<h2>Endpoints</h2>
+<ul>
+<li><code>GET /boards/api/v1/search</code>: hybrid CLIP semantic + text search (<code>q</code>, <code>mode</code>, <code>limit</code>, <code>offset</code>, <code>orientation</code>, <code>minAspect</code>, <code>maxAspect</code>, <code>minWidth</code>, <code>minHeight</code>, <code>style</code>, <code>museum</code>, <code>artist</code>, <code>medium</code>, <code>license</code>, <code>yearFrom</code>, <code>yearTo</code>, <code>hasAbout</code>, <code>includeAbout</code>).</li>
+<li><code>GET /boards/api/v1/paintings/:id</code>: full metadata, museum curator notes (<code>about</code>), licence status, image URLs, and visually similar paintings.</li>
+<li><code>GET /boards/api/v1/paintings/:id/similar</code>: visually similar paintings with optional <code>excludeSameArtist=true</code>, <code>orientation</code>, and <code>license</code> filters.</li>
+<li><code>GET /boards/api/v1/random</code>: filtered random paintings with optional <code>seed</code>.</li>
+<li><code>GET /boards/api/v1/collections</code> and <code>GET /boards/api/v1/curated/:slug</code>: styles, museums, licence breakdown, and hydrated curated boards.</li>
+<li><code>POST /boards/api/mcp</code>: stateless Streamable HTTP MCP server.</li>
+</ul>
+<h2>Licences &amp; CORS</h2>
+<p>Use <code>license=cc0</code> for explicit CC0 open-access museums (Rijksmuseum, National Gallery of Art, Cleveland Museum of Art, SMK). CORS (<code>*</code>) is enabled on all <code>/boards/api/v1/*</code>, <code>/boards/api/mcp</code>, and preview image endpoints. Rate limits: 60 search/MCP requests/min and 120 metadata requests/min per IP.</p>
+</main>`;
+  }
+
+  function apiDocsJsonLd(count: number, fullUrl: string): Record<string, unknown> {
+    const countLabel = count ? count.toLocaleString('en-US') : 'over 11,000';
+    return {
+      '@context': 'https://schema.org',
+      '@type': 'WebAPI',
+      name: 'Tessarum Boards Public Art Search API & MCP',
+      url: fullUrl,
+      documentation: `${siteOrigin}/boards/api/llms.txt`,
+      isAccessibleForFree: true,
+      description: `Free, unauthenticated REST JSON API and Streamable HTTP MCP server for CLIP visual and text search across ${countLabel} public-domain museum paintings with orientation, aspect ratio, CC0 licence, and museum note filters.`,
+      provider: {
+        '@type': 'Organization',
+        name: 'Tessarum',
+        url: siteOrigin
+      }
+    };
   }
 
   function renderSwipeHtml(count: number): string {
@@ -333,7 +436,7 @@ ${sample.map(paintingListItem).join('\n')}
     return `<noscript><main class="main main--narrow prose">
 <h1>Tessarum Boards</h1>
 <p>A free Pinterest-style visual discovery and mood-board tool for ${countLabel} public-domain museum paintings. No ads and no AI-generated images. Search by mood, subject, or artist, organize paintings into shareable boards, or try the <a href="/swipe">1-minute art taste test</a>.</p>
-<p>Read <a href="/boards/about">About Tessarum Boards</a> or browse <a href="https://tessarum.com/">Tessarum museum phone wallpapers</a>.</p>
+<p>Read <a href="/boards/about">About Tessarum Boards</a>, use the <a href="/boards/docs">free public art search API &amp; MCP</a>, or browse <a href="https://tessarum.com/">Tessarum museum phone wallpapers</a>.</p>
 ${curatedSection}
 ${featuredSection}
 ${sampleSection}
@@ -569,6 +672,24 @@ ${likesHtml}
       };
     }
 
+    if (cleanPath === '/boards/docs') {
+      const count = pool.count();
+      const approx =
+        count >= 1000
+          ? `${(Math.floor(count / 1000) * 1000).toLocaleString('en-US')}+`
+          : count > 0
+            ? count.toLocaleString('en-US')
+            : 'over 11,000';
+      return {
+        title: 'Free API for Public-Domain Paintings: Semantic Search, No Key Needed · Tessarum Boards',
+        description: `Free, no-API-key JSON API and MCP server for semantic visual (CLIP) and text search over ${approx} public-domain museum paintings. Filter by width, aspect ratio, medium/technique, year, and CC0 licence.`,
+        url: fullUrl,
+        image: `${siteOrigin}${API_BASE}/og/site/api.jpg`,
+        jsonLd: apiDocsJsonLd(count, fullUrl),
+        rootHtml: renderApiDocsHtml(count)
+      };
+    }
+
     if (cleanPath === '/boards/reset-password') {
       return {
         title: 'Reset password, Tessarum Boards',
@@ -604,6 +725,17 @@ ${likesHtml}
     const cleanPath = normalizePath(req.path);
     const html = injectMeta(readTemplate(), metaForRequest(req));
     res.setHeader('Cache-Control', cleanPath === '/boards/reset-password' ? 'no-store' : 'no-cache');
+    if (
+      cleanPath === '/boards' ||
+      cleanPath === '/boards/about' ||
+      cleanPath === '/boards/docs' ||
+      cleanPath === '/swipe'
+    ) {
+      res.setHeader(
+        'Link',
+        '</boards/api/llms.txt>; rel="describedby"; type="text/markdown", </boards/api/v1/openapi.json>; rel="service-desc"; type="application/openapi+json"'
+      );
+    }
     if (
       cleanPath.startsWith('/b/') ||
       cleanPath.startsWith('/t/') ||
