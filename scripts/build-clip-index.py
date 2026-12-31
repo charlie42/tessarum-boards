@@ -68,7 +68,7 @@ def main():
     out_path.parent.mkdir(parents=True, exist_ok=True)
     matrix.astype(np.float16).tofile(out_path)
     print(f'Wrote {out_path} ({len(files)} x {dims} float16, {out_path.stat().st_size:,} bytes, missing={missing})')
-    print('New museum? Add its artists to src/lib/styles.ts: yarn styles:missing')
+    print('New museum? Add its artists to server/shared/styles.ts: yarn styles:missing')
 
 
 if __name__ == '__main__':

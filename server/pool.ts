@@ -181,6 +181,10 @@ export class PaintingPool {
   private indexCheckedAt = 0;
   private aboutStamp = -1;
   private aboutCheckedAt = 0;
+  private aliasesStamp = -1;
+  private aliasesCheckedAt = 0;
+  private aliasToCanonical = new Map<string, string>();
+  private canonicalToAliases = new Map<string, string[]>();
   private manifestStamp = -1;
   private manifestCheckedAt = 0;
   private hdByRef = new Map<string, HdMedia>();
@@ -296,14 +300,61 @@ export class PaintingPool {
     return out;
   }
 
-  has(file: string): boolean {
+  private refreshAliases() {
+    const now = Date.now();
+    if (this.aliasesCheckedAt > 0 && now - this.aliasesCheckedAt < STAT_TTL_MS) return;
+    this.aliasesCheckedAt = now;
+    const aliasesPath = path.join(this.swipeDir, 'aliases.json');
+    try {
+      const stamp = fs.statSync(aliasesPath).mtimeMs;
+      if (stamp === this.aliasesStamp) return;
+      const raw = JSON.parse(fs.readFileSync(aliasesPath, 'utf8')) as Record<string, string>;
+      const toCanonical = new Map<string, string>();
+      const toAliases = new Map<string, string[]>();
+      for (const [oldFile, winner] of Object.entries(raw)) {
+        if (typeof oldFile !== 'string' || typeof winner !== 'string' || oldFile === winner) continue;
+        toCanonical.set(oldFile, winner);
+        const list = toAliases.get(winner) ?? [];
+        list.push(oldFile);
+        toAliases.set(winner, list);
+      }
+      this.aliasToCanonical = toCanonical;
+      this.canonicalToAliases = toAliases;
+      this.aliasesStamp = stamp;
+    } catch {
+      this.aliasToCanonical = new Map();
+      this.canonicalToAliases = new Map();
+      this.aliasesStamp = -1;
+    }
+  }
+
+  resolveFile(file: string): string {
     this.refreshIndex();
-    return this.byFile.has(file);
+    if (this.byFile.has(file)) return file;
+    this.refreshAliases();
+    let cur = file;
+    for (let hop = 0; hop < 5; hop += 1) {
+      const next = this.aliasToCanonical.get(cur);
+      if (!next || next === cur) break;
+      cur = next;
+      if (this.byFile.has(cur)) return cur;
+    }
+    return file;
+  }
+
+  aliasesOf(file: string): readonly string[] {
+    this.refreshAliases();
+    return this.canonicalToAliases.get(file) ?? [];
+  }
+
+  has(file: string): boolean {
+    const canonical = this.resolveFile(file);
+    return this.byFile.has(canonical);
   }
 
   get(file: string): PaintingMeta | null {
-    this.refreshIndex();
-    return this.byFile.get(file) ?? null;
+    const canonical = this.resolveFile(file);
+    return this.byFile.get(canonical) ?? null;
   }
 
   getByRow(row: number): PaintingMeta | null {
@@ -414,9 +465,13 @@ export class PaintingPool {
   getMany(files: string[]): PaintingMeta[] {
     this.refreshIndex();
     const out: PaintingMeta[] = [];
+    const seen = new Set<string>();
     for (const f of files) {
-      const p = this.byFile.get(f);
-      if (p) out.push(p);
+      const p = this.get(f);
+      if (p && !seen.has(p.file)) {
+        seen.add(p.file);
+        out.push(p);
+      }
     }
     return out;
   }
@@ -463,13 +518,18 @@ export class PaintingPool {
   }
 
   hasAbout(file: string): boolean {
-    this.refreshAbout();
-    return Object.hasOwn(this.aboutWorks, file);
+    return this.getAbout(file) !== null;
   }
 
   getAbout(file: string): PaintingAbout | null {
     this.refreshAbout();
-    return Object.hasOwn(this.aboutWorks, file) ? this.aboutWorks[file] : null;
+    const canonical = this.resolveFile(file);
+    if (Object.hasOwn(this.aboutWorks, canonical)) return this.aboutWorks[canonical];
+    if (file !== canonical && Object.hasOwn(this.aboutWorks, file)) return this.aboutWorks[file];
+    for (const alias of this.aliasesOf(canonical)) {
+      if (Object.hasOwn(this.aboutWorks, alias)) return this.aboutWorks[alias];
+    }
+    return null;
   }
 
   private refreshManifest() {

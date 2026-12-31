@@ -62,6 +62,7 @@ export function ExplorePage() {
   const [curatedLoaded, setCuratedLoaded] = useState(false);
 
   const [visualRows, setVisualRows] = useState<number[]>([]);
+  const [visualFiles, setVisualFiles] = useState<string[]>([]);
   const [visualLoading, setVisualLoading] = useState(false);
   const [visualForQuery, setVisualForQuery] = useState('');
   const [searchMode, setSearchMode] = useState<'auto' | 'visual' | 'text' | 'style'>('auto');
@@ -222,6 +223,7 @@ export function ExplorePage() {
     const trimmed = query.trim();
     if (!trimmed || trimmed.length < 2 || similarArtist || selectedStyle) {
       setVisualRows([]);
+      setVisualFiles([]);
       setVisualForQuery('');
       setVisualLoading(false);
       return;
@@ -233,6 +235,7 @@ export function ExplorePage() {
         .visualSearch(trimmed, 120, controller.signal)
         .then(res => {
           setVisualRows(res.rows);
+          setVisualFiles(Array.isArray(res.files) ? res.files : []);
           setVisualForQuery(trimmed);
           setVisualLoading(false);
         })
@@ -277,14 +280,18 @@ export function ExplorePage() {
   }, [searchMode, textResult?.isArtistQuery, textResult?.style, textResult?.styleRows.length, visualRows.length, visualForQuery, query]);
 
   const searchEntries = useMemo<WallEntry[]>(() => {
-    const rows =
-      activeSearchKind === 'visual' && visualForQuery === query.trim()
-        ? visualRows
-        : activeSearchKind === 'style'
-          ? (textResult?.styleRows ?? [])
-          : (textResult?.rows ?? []);
+    if (activeSearchKind === 'visual' && visualForQuery === query.trim()) {
+      if (visualFiles.length > 0) {
+        return visualFiles
+          .map(f => byFile.get(f))
+          .filter((p): p is NonNullable<typeof p> => Boolean(p))
+          .map(painting => ({ painting }));
+      }
+      return visualRows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
+    }
+    const rows = activeSearchKind === 'style' ? (textResult?.styleRows ?? []) : (textResult?.rows ?? []);
     return rows.map(r => ({ painting: paintings[r] })).filter(e => Boolean(e.painting));
-  }, [activeSearchKind, visualForQuery, query, visualRows, textResult, paintings]);
+  }, [activeSearchKind, visualForQuery, query, visualFiles, visualRows, byFile, textResult, paintings]);
 
   const commitSearchQuery = useCallback(
     (next: string, mode?: 'visual') => {

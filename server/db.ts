@@ -189,8 +189,33 @@ export function openDatabase(dbPath: string): Database.Database {
 export class BoardsRepo {
   constructor(
     public readonly db: Database.Database,
-    private readonly isKnownFile: (file: string) => boolean
+    private readonly isKnownFile: (file: string) => boolean,
+    private readonly resolveFile: (file: string) => string = file => file,
+    private readonly getAliases: (file: string) => readonly string[] = () => []
   ) {}
+
+  private canonical(file: string): string | null {
+    const resolved = this.resolveFile(file);
+    return this.isKnownFile(resolved) ? resolved : null;
+  }
+
+  private fileVariants(file: string): string[] {
+    const resolved = this.resolveFile(file);
+    return [...new Set([file, resolved, ...this.getAliases(resolved)])];
+  }
+
+  private resolveList(files: string[]): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const f of files) {
+      const canonical = this.canonical(f);
+      if (canonical && !seen.has(canonical)) {
+        seen.add(canonical);
+        out.push(canonical);
+      }
+    }
+    return out;
+  }
 
   private ensurePrefs(ownerId: string, displayName?: string | null) {
     this.db
@@ -222,7 +247,8 @@ export class BoardsRepo {
       .all(ownerId, LIMITS.saved) as { file: string; saved_at: number }[];
     const saved: Record<string, number> = {};
     for (const row of savedRows) {
-      if (this.isKnownFile(row.file)) saved[row.file] = row.saved_at;
+      const file = this.canonical(row.file);
+      if (file) saved[file] = Math.max(saved[file] ?? 0, row.saved_at);
     }
 
     const hiddenRows = this.db
@@ -230,7 +256,8 @@ export class BoardsRepo {
       .all(ownerId, LIMITS.hidden) as { file: string; hidden_at: number }[];
     const hidden: Record<string, number> = {};
     for (const row of hiddenRows) {
-      if (this.isKnownFile(row.file)) hidden[row.file] = row.hidden_at;
+      const file = this.canonical(row.file);
+      if (file) hidden[file] = Math.max(hidden[file] ?? 0, row.hidden_at);
     }
 
     const openedRows = this.db
@@ -238,7 +265,8 @@ export class BoardsRepo {
       .all(ownerId, LIMITS.opened) as { file: string; opened_at: number }[];
     const opened: Record<string, number> = {};
     for (const row of openedRows) {
-      if (this.isKnownFile(row.file)) opened[row.file] = row.opened_at;
+      const file = this.canonical(row.file);
+      if (file) opened[file] = Math.max(opened[file] ?? 0, row.opened_at);
     }
 
     const swipeRows = this.db
@@ -246,10 +274,13 @@ export class BoardsRepo {
       .all(ownerId) as { file: string; liked: number }[];
     const swipeYes: string[] = [];
     const swipeNo: string[] = [];
+    const seenSwipes = new Set<string>();
     for (const row of swipeRows) {
-      if (!this.isKnownFile(row.file)) continue;
-      if (row.liked) swipeYes.push(row.file);
-      else swipeNo.push(row.file);
+      const file = this.canonical(row.file);
+      if (!file || seenSwipes.has(file)) continue;
+      seenSwipes.add(file);
+      if (row.liked) swipeYes.push(file);
+      else swipeNo.push(file);
     }
 
     const boardRows = this.db
@@ -273,7 +304,8 @@ export class BoardsRepo {
     const boards: BoardRecord[] = boardRows.map(b => {
       const files: Record<string, number> = {};
       for (const item of getItems.all(b.id) as { file: string; added_at: number }[]) {
-        if (this.isKnownFile(item.file)) files[item.file] = item.added_at;
+        const file = this.canonical(item.file);
+        if (file) files[file] = Math.max(files[file] ?? 0, item.added_at);
       }
       return {
         id: b.id,
@@ -302,8 +334,9 @@ export class BoardsRepo {
     };
   }
 
-  savePainting(ownerId: string, file: string): boolean {
-    if (!this.isKnownFile(file)) return false;
+  savePainting(ownerId: string, rawFile: string): boolean {
+    const file = this.canonical(rawFile);
+    if (!file) return false;
     const now = Date.now();
     this.ensurePrefs(ownerId);
     const tx = this.db.transaction(() => {
@@ -325,27 +358,33 @@ export class BoardsRepo {
            ON CONFLICT(owner_id, file) DO UPDATE SET saved_at = excluded.saved_at`
         )
         .run(ownerId, file, now);
-      this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, file);
+      for (const variant of this.fileVariants(file)) {
+        this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, variant);
+      }
     });
     tx();
     return true;
   }
 
   unsavePainting(ownerId: string, file: string): void {
+    const variants = this.fileVariants(file);
     const tx = this.db.transaction(() => {
-      this.db.prepare(`DELETE FROM saved_items WHERE owner_id = ? AND file = ?`).run(ownerId, file);
-      this.db
-        .prepare(
-          `DELETE FROM board_items
-           WHERE file = ? AND board_id IN (SELECT id FROM boards WHERE owner_id = ?)`
-        )
-        .run(file, ownerId);
+      const delSaved = this.db.prepare(`DELETE FROM saved_items WHERE owner_id = ? AND file = ?`);
+      const delBoardItem = this.db.prepare(
+        `DELETE FROM board_items
+         WHERE file = ? AND board_id IN (SELECT id FROM boards WHERE owner_id = ?)`
+      );
+      for (const variant of variants) {
+        delSaved.run(ownerId, variant);
+        delBoardItem.run(variant, ownerId);
+      }
     });
     tx();
   }
 
-  createBoard(ownerId: string, rawName: string, initialFile?: string): BoardRecord {
+  createBoard(ownerId: string, rawName: string, rawInitialFile?: string): BoardRecord {
     const name = rawName.trim().slice(0, LIMITS.boardName) || 'Untitled';
+    const initialFile = rawInitialFile ? this.canonical(rawInitialFile) : null;
     const count = (
       this.db.prepare(`SELECT COUNT(*) AS n FROM boards WHERE owner_id = ?`).get(ownerId) as { n: number }
     ).n;
@@ -362,7 +401,7 @@ export class BoardsRepo {
            VALUES (?, ?, ?, NULL, 0, ?, ?)`
         )
         .run(id, ownerId, name, now, now);
-      if (initialFile && this.isKnownFile(initialFile)) {
+      if (initialFile) {
         this.db
           .prepare(
             `INSERT INTO saved_items (owner_id, file, saved_at)
@@ -370,7 +409,9 @@ export class BoardsRepo {
              ON CONFLICT(owner_id, file) DO NOTHING`
           )
           .run(ownerId, initialFile, now);
-        this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, initialFile);
+        for (const variant of this.fileVariants(initialFile)) {
+          this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, variant);
+        }
         this.db
           .prepare(`INSERT OR IGNORE INTO board_items (board_id, file, added_at) VALUES (?, ?, ?)`)
           .run(id, initialFile, now);
@@ -382,7 +423,7 @@ export class BoardsRepo {
       name,
       shareCode: null,
       isPublic: false,
-      files: initialFile && this.isKnownFile(initialFile) ? { [initialFile]: now } : {},
+      files: initialFile ? { [initialFile]: now } : {},
       createdAt: now,
       updatedAt: now
     };
@@ -402,8 +443,9 @@ export class BoardsRepo {
     return info.changes > 0;
   }
 
-  addToBoard(ownerId: string, boardId: string, file: string): boolean {
-    if (!this.isKnownFile(file)) return false;
+  addToBoard(ownerId: string, boardId: string, rawFile: string): boolean {
+    const file = this.canonical(rawFile);
+    if (!file) return false;
     const owns = this.db.prepare(`SELECT 1 FROM boards WHERE id = ? AND owner_id = ?`).get(boardId, ownerId);
     if (!owns) return false;
     const now = Date.now();
@@ -415,7 +457,9 @@ export class BoardsRepo {
            ON CONFLICT(owner_id, file) DO NOTHING`
         )
         .run(ownerId, file, now);
-      this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, file);
+      for (const variant of this.fileVariants(file)) {
+        this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, variant);
+      }
       this.db
         .prepare(
           `INSERT INTO board_items (board_id, file, added_at)
@@ -432,7 +476,10 @@ export class BoardsRepo {
   removeFromBoard(ownerId: string, boardId: string, file: string): boolean {
     const owns = this.db.prepare(`SELECT 1 FROM boards WHERE id = ? AND owner_id = ?`).get(boardId, ownerId);
     if (!owns) return false;
-    this.db.prepare(`DELETE FROM board_items WHERE board_id = ? AND file = ?`).run(boardId, file);
+    const del = this.db.prepare(`DELETE FROM board_items WHERE board_id = ? AND file = ?`);
+    for (const variant of this.fileVariants(file)) {
+      del.run(boardId, variant);
+    }
     this.db.prepare(`UPDATE boards SET updated_at = ? WHERE id = ?`).run(Date.now(), boardId);
     return true;
   }
@@ -506,10 +553,12 @@ export class BoardsRepo {
     return { ok: true, handle };
   }
 
-  hidePainting(ownerId: string, file: string): boolean {
-    if (!this.isKnownFile(file)) return false;
+  hidePainting(ownerId: string, rawFile: string): boolean {
+    const file = this.canonical(rawFile);
+    if (!file) return false;
     const now = Date.now();
     this.ensurePrefs(ownerId);
+    const variants = this.fileVariants(file);
     const tx = this.db.transaction(() => {
       const exists = this.db
         .prepare(`SELECT 1 FROM hidden_items WHERE owner_id = ? AND file = ?`)
@@ -529,24 +578,30 @@ export class BoardsRepo {
            ON CONFLICT(owner_id, file) DO UPDATE SET hidden_at = excluded.hidden_at`
         )
         .run(ownerId, file, now);
-      this.db.prepare(`DELETE FROM saved_items WHERE owner_id = ? AND file = ?`).run(ownerId, file);
-      this.db
-        .prepare(
-          `DELETE FROM board_items
-           WHERE file = ? AND board_id IN (SELECT id FROM boards WHERE owner_id = ?)`
-        )
-        .run(file, ownerId);
+      const delSaved = this.db.prepare(`DELETE FROM saved_items WHERE owner_id = ? AND file = ?`);
+      const delBoardItem = this.db.prepare(
+        `DELETE FROM board_items
+         WHERE file = ? AND board_id IN (SELECT id FROM boards WHERE owner_id = ?)`
+      );
+      for (const variant of variants) {
+        delSaved.run(ownerId, variant);
+        delBoardItem.run(variant, ownerId);
+      }
     });
     tx();
     return true;
   }
 
   unhidePainting(ownerId: string, file: string): void {
-    this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`).run(ownerId, file);
+    const del = this.db.prepare(`DELETE FROM hidden_items WHERE owner_id = ? AND file = ?`);
+    for (const variant of this.fileVariants(file)) {
+      del.run(ownerId, variant);
+    }
   }
 
-  markOpened(ownerId: string, file: string): void {
-    if (!this.isKnownFile(file)) return;
+  markOpened(ownerId: string, rawFile: string): void {
+    const file = this.canonical(rawFile);
+    if (!file) return;
     this.ensurePrefs(ownerId);
     const tx = this.db.transaction(() => {
       this.db
@@ -568,8 +623,9 @@ export class BoardsRepo {
     tx();
   }
 
-  recordSwipe(ownerId: string, file: string, liked: boolean): boolean {
-    if (!this.isKnownFile(file)) return false;
+  recordSwipe(ownerId: string, rawFile: string, liked: boolean): boolean {
+    const file = this.canonical(rawFile);
+    if (!file) return false;
     this.ensurePrefs(ownerId);
     this.db
       .prepare(
@@ -582,7 +638,10 @@ export class BoardsRepo {
   }
 
   undoSwipe(ownerId: string, file: string): void {
-    this.db.prepare(`DELETE FROM swipe_marks WHERE owner_id = ? AND file = ?`).run(ownerId, file);
+    const del = this.db.prepare(`DELETE FROM swipe_marks WHERE owner_id = ? AND file = ?`);
+    for (const variant of this.fileVariants(file)) {
+      del.run(ownerId, variant);
+    }
   }
 
   resetSwipes(ownerId: string): void {
@@ -610,13 +669,13 @@ export class BoardsRepo {
       | undefined;
 
     if (board) {
-      const files = (
-        this.db
-          .prepare(`SELECT file FROM board_items WHERE board_id = ? ORDER BY added_at DESC`)
-          .all(board.id) as { file: string }[]
-      )
-        .map(r => r.file)
-        .filter(this.isKnownFile);
+      const files = this.resolveList(
+        (
+          this.db
+            .prepare(`SELECT file FROM board_items WHERE board_id = ? ORDER BY added_at DESC`)
+            .all(board.id) as { file: string }[]
+        ).map(r => r.file)
+      );
       return {
         name: board.name,
         shareCode: board.share_code,
@@ -646,7 +705,7 @@ export class BoardsRepo {
     const rows = this.db
       .prepare(`SELECT file, saved_at FROM saved_items WHERE owner_id = ? ORDER BY saved_at DESC`)
       .all(likesOwner.owner_id) as { file: string; saved_at: number }[];
-    const files = rows.map(r => r.file).filter(this.isKnownFile);
+    const files = this.resolveList(rows.map(r => r.file));
     return {
       name: likesOwner.display_name ? `${likesOwner.display_name}'s Saved Paintings` : 'Saved Paintings',
       shareCode: likesOwner.likes_share_code,
@@ -688,9 +747,7 @@ export class BoardsRepo {
 
     const getItems = this.db.prepare(`SELECT file FROM board_items WHERE board_id = ? ORDER BY added_at DESC`);
     const boards: PublicBoardSummary[] = rows.map(row => {
-      const files = (getItems.all(row.id) as { file: string }[])
-        .map(r => r.file)
-        .filter(this.isKnownFile);
+      const files = this.resolveList((getItems.all(row.id) as { file: string }[]).map(r => r.file));
       return {
         name: row.name,
         shareCode: row.share_code,
@@ -704,13 +761,13 @@ export class BoardsRepo {
 
     let likes: PublicProfileView['likes'] = null;
     if (prefs.share_likes === 1 && prefs.likes_share_code) {
-      const savedFiles = (
-        this.db
-          .prepare(`SELECT file FROM saved_items WHERE owner_id = ? ORDER BY saved_at DESC`)
-          .all(prefs.owner_id) as { file: string }[]
-      )
-        .map(r => r.file)
-        .filter(this.isKnownFile);
+      const savedFiles = this.resolveList(
+        (
+          this.db
+            .prepare(`SELECT file FROM saved_items WHERE owner_id = ? ORDER BY saved_at DESC`)
+            .all(prefs.owner_id) as { file: string }[]
+        ).map(r => r.file)
+      );
       likes = {
         shareCode: prefs.likes_share_code,
         count: savedFiles.length,
@@ -748,9 +805,7 @@ export class BoardsRepo {
     const getItems = this.db.prepare(`SELECT file FROM board_items WHERE board_id = ? ORDER BY added_at DESC`);
     const out: PublicBoardSummary[] = [];
     for (const row of rows) {
-      const files = (getItems.all(row.id) as { file: string }[])
-        .map(r => r.file)
-        .filter(this.isKnownFile);
+      const files = this.resolveList((getItems.all(row.id) as { file: string }[]).map(r => r.file));
       if (files.length < 3) continue;
       out.push({
         name: row.name,
@@ -789,9 +844,7 @@ export class BoardsRepo {
 
     const getItems = this.db.prepare(`SELECT file FROM board_items WHERE board_id = ? ORDER BY added_at DESC`);
     return rows.map(row => {
-      const files = (getItems.all(row.id) as { file: string }[])
-        .map(r => r.file)
-        .filter(this.isKnownFile);
+      const files = this.resolveList((getItems.all(row.id) as { file: string }[]).map(r => r.file));
       return {
         id: row.id,
         name: row.name,
@@ -927,7 +980,7 @@ export class BoardsRepo {
     rawArtists: string[],
     eraLabel?: string | null
   ): SharedTasteCard | null {
-    const files = rawFiles.filter(f => typeof f === 'string' && this.isKnownFile(f)).slice(0, 6);
+    const files = this.resolveList(rawFiles.filter((f): f is string => typeof f === 'string')).slice(0, 6);
     if (files.length === 0) return null;
     const artists = rawArtists
       .filter(a => typeof a === 'string')
@@ -1008,7 +1061,7 @@ export class BoardsRepo {
       | undefined;
     if (!row) return null;
     try {
-      const files = (JSON.parse(row.files) as string[]).filter(this.isKnownFile);
+      const files = this.resolveList(JSON.parse(row.files) as string[]);
       const artists = JSON.parse(row.artists) as string[];
       if (!files.length) return null;
       return {

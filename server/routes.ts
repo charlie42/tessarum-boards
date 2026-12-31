@@ -218,11 +218,12 @@ export function createApiRouter({
       const q = String(req.query.q ?? '').trim();
       const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 120));
       if (!q || !clipSearch.available) {
-        return res.json({ available: clipSearch.available, rows: [] });
+        return res.json({ available: clipSearch.available, rows: [], files: [] });
       }
       const rows = await clipSearch.search(q, limit);
+      const files = rows.map(r => pool.getByRow(r)?.file).filter((f): f is string => Boolean(f));
       res.setHeader('Cache-Control', 'public, max-age=300');
-      res.json({ available: true, rows });
+      res.json({ available: true, rows, files });
     } catch (error) {
       next(error);
     }

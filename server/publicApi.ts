@@ -1061,7 +1061,10 @@ export function createPublicApiRouter({ service, disableRateLimit }: PublicApiRo
         includeAbout,
         ...filters
       });
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader(
+        'Cache-Control',
+        mode === 'visual' && !result.visualAvailable ? 'no-store' : 'public, max-age=300'
+      );
       res.json(result);
     } catch (error) {
       next(error);

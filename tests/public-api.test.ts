@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ClipVisualSearch } from '../server/clipSearch.js';
+import { ClipVisualSearch } from '../server/clipSearch.js';
+import { BoardsRepo, openDatabase } from '../server/db.js';
 import { API_BASE, createApp } from '../server/index.js';
 import { PaintingPool } from '../server/pool.js';
 import { inferLicense, orientationOf, parseYear, PublicCatalogService } from '../server/publicApi.js';
@@ -220,6 +221,91 @@ describe('Public API helpers (license, year, orientation, hybrid CLIP blending)'
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('resolves superseded museum aliases in PaintingPool, about.json, and BoardsRepo', () => {
+    const tmpDir = fs.mkdtempSync('/tmp/tessarum-aliases-test-');
+    try {
+      const swipeDir = path.join(tmpDir, 'swipe');
+      fs.mkdirSync(swipeDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(swipeDir, 'index.json'),
+        JSON.stringify({
+          dims: 2,
+          scale: 1,
+          items: [
+            ['ts-vl-0700.jpg', 'Mountain Lake', 'Albert Bierstadt', '1870', 'National Gallery of Art, Washington', '/w/mountain', 1200, 800]
+          ]
+        })
+      );
+      fs.writeFileSync(
+        path.join(swipeDir, 'aliases.json'),
+        JSON.stringify({ 'nga-12206.jpg': 'ts-vl-0700.jpg' })
+      );
+      fs.writeFileSync(
+        path.join(swipeDir, 'about.json'),
+        JSON.stringify({
+          'nga-12206.jpg': { from: 'National Gallery of Art', medium: 'Oil on canvas', text: 'Museum curator note.' }
+        })
+      );
+
+      const pool = new PaintingPool(swipeDir);
+      expect(pool.resolveFile('nga-12206.jpg')).toBe('ts-vl-0700.jpg');
+      expect(pool.has('nga-12206.jpg')).toBe(true);
+      expect(pool.get('nga-12206.jpg')?.file).toBe('ts-vl-0700.jpg');
+      expect(pool.hasAbout('ts-vl-0700.jpg')).toBe(true);
+      expect(pool.getAbout('ts-vl-0700.jpg')?.medium).toBe('Oil on canvas');
+
+      const db = openDatabase(':memory:');
+      const repo = new BoardsRepo(
+        db,
+        f => pool.has(f),
+        f => pool.resolveFile(f),
+        f => pool.aliasesOf(f)
+      );
+      // Simulate a legacy saved/board row stored under the old museum filename before sync.
+      db.prepare(`INSERT INTO owner_prefs (owner_id, created_at) VALUES (?, ?)`).run('u1', 100);
+      db.prepare(`INSERT INTO saved_items (owner_id, file, saved_at) VALUES (?, ?, ?)`).run('u1', 'nga-12206.jpg', 200);
+      db.prepare(
+        `INSERT INTO boards (id, owner_id, name, share_code, is_public, created_at, updated_at) VALUES (?, ?, ?, NULL, 0, ?, ?)`
+      ).run('b1', 'u1', 'Favorites', 100, 100);
+      db.prepare(`INSERT INTO board_items (board_id, file, added_at) VALUES (?, ?, ?)`).run('b1', 'nga-12206.jpg', 200);
+
+      const state = repo.getState('u1', false);
+      expect(state.saved['ts-vl-0700.jpg']).toBe(200);
+      expect(state.boards[0].files['ts-vl-0700.jpg']).toBe(200);
+
+      // Unsaving by canonical filename clears the legacy aliased rows too.
+      repo.unsavePainting('u1', 'ts-vl-0700.jpg');
+      const afterUnsave = repo.getState('u1', false);
+      expect(Object.keys(afterUnsave.saved)).toEqual([]);
+      expect(Object.keys(afterUnsave.boards[0].files)).toEqual([]);
+      db.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to fallbackEmbedsPath when primary embeds512.bin has a stale row count', () => {
+    const tmpDir = fs.mkdtempSync('/tmp/tessarum-clip-fallback-');
+    try {
+      const primary = path.join(tmpDir, 'primary.bin');
+      const fallback = path.join(tmpDir, 'fallback.bin');
+      const model = path.join(tmpDir, 'model.onnx');
+      fs.writeFileSync(model, Buffer.alloc(16));
+      fs.writeFileSync(primary, Buffer.alloc(2 * 512 * 2)); // stale: 2 rows
+      fs.writeFileSync(fallback, Buffer.alloc(3 * 512 * 2)); // fresh: 3 rows
+
+      const clip = new ClipVisualSearch({
+        embedsPath: primary,
+        fallbackEmbedsPath: fallback,
+        modelPath: model,
+        getExpectedRows: () => 3
+      });
+      expect(clip.available).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Public REST API v1, llms.txt, OpenAPI, and CORS', () => {
@@ -392,6 +478,11 @@ describe('Public REST API v1, llms.txt, OpenAPI, and CORS', () => {
     expect((await fetch(`${baseUrl}${API_BASE}/v1/search?mode=magic`)).status).toBe(400);
     expect((await fetch(`${baseUrl}${API_BASE}/v1/search?license=wtf`)).status).toBe(400);
     expect((await fetch(`${baseUrl}${API_BASE}/v1/search?limit=notanumber`)).status).toBe(400);
+
+    // Visual search unavailable must not cache empty results
+    const visualUnavailable = await fetch(`${baseUrl}${API_BASE}/v1/search?q=landscape&mode=visual`);
+    expect(visualUnavailable.status).toBe(200);
+    expect(visualUnavailable.headers.get('cache-control')).toBe('no-store');
   });
 
   it('serves painting detail, museum notes, visual similarity, random picks, and collections', async () => {

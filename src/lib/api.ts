@@ -62,7 +62,7 @@ export const api = {
       passwordResetEnabled?: boolean;
     }>(`${API}/config`),
   visualSearch: (q: string, limit = 120, signal?: AbortSignal) =>
-    json<{ available: boolean; rows: number[] }>(
+    json<{ available: boolean; rows: number[]; files?: string[] }>(
       `${API}/search/visual?q=${encodeURIComponent(q)}&limit=${limit}`,
       { signal }
     ),

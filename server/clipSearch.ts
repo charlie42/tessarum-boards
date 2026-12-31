@@ -25,6 +25,7 @@ function halfToFloat(h: number): number {
 
 export interface ClipSearchOptions {
   embedsPath: string;
+  fallbackEmbedsPath?: string;
   modelPath: string;
   cacheDir?: string;
   getExpectedRows: () => number;
@@ -32,6 +33,7 @@ export interface ClipSearchOptions {
 
 export class ClipVisualSearch {
   private embeds: Float32Array | null = null;
+  private loadedPath = '';
   private embedsMtime = 0;
   private rows = 0;
   private sessionPromise: Promise<ort.InferenceSession> | null = null;
@@ -50,10 +52,31 @@ export class ClipVisualSearch {
     }
   }
 
+  private activeEmbedsPath(): string | null {
+    const expected = this.options.getExpectedRows();
+    const candidates = [this.options.embedsPath, this.options.fallbackEmbedsPath].filter(
+      (p): p is string => Boolean(p)
+    );
+    let firstExisting: string | null = null;
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) continue;
+      if (!firstExisting) firstExisting = candidate;
+      if (expected <= 0) return candidate;
+      try {
+        const rows = Math.floor(fs.statSync(candidate).size / (DIMS * 2));
+        if (rows === expected) return candidate;
+      } catch {
+        continue;
+      }
+    }
+    return firstExisting;
+  }
+
   get available(): boolean {
-    if (!fs.existsSync(this.options.embedsPath) || !fs.existsSync(this.options.modelPath)) return false;
+    const embedsPath = this.activeEmbedsPath();
+    if (!embedsPath || !fs.existsSync(this.options.modelPath)) return false;
     try {
-      const stat = fs.statSync(this.options.embedsPath);
+      const stat = fs.statSync(embedsPath);
       const rows = Math.floor(stat.size / (DIMS * 2));
       const expected = this.options.getExpectedRows();
       return rows > 0 && (expected <= 0 || rows === expected);
@@ -62,10 +85,14 @@ export class ClipVisualSearch {
     }
   }
 
-  private ensureEmbeds(): Float32Array {
-    const stat = fs.statSync(this.options.embedsPath);
-    if (this.embeds && stat.mtimeMs === this.embedsMtime) return this.embeds;
-    const raw = fs.readFileSync(this.options.embedsPath);
+  private ensureEmbeds(): { embeds: Float32Array; rows: number } {
+    const embedsPath = this.activeEmbedsPath();
+    if (!embedsPath) throw new Error('embeds512.bin not found');
+    const stat = fs.statSync(embedsPath);
+    if (this.embeds && embedsPath === this.loadedPath && stat.mtimeMs === this.embedsMtime) {
+      return { embeds: this.embeds, rows: this.rows };
+    }
+    const raw = fs.readFileSync(embedsPath);
     const f16 = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
     const rows = Math.floor(f16.length / DIMS);
     const expected = this.options.getExpectedRows();
@@ -76,9 +103,11 @@ export class ClipVisualSearch {
     for (let i = 0; i < f16.length; i += 1) floats[i] = halfToFloat(f16[i]);
     this.rows = rows;
     this.embeds = floats;
+    this.loadedPath = embedsPath;
     this.embedsMtime = stat.mtimeMs;
     this.cache.clear();
-    return floats;
+    this.inFlight.clear();
+    return { embeds: floats, rows };
   }
 
   private getSession(): Promise<ort.InferenceSession> {
@@ -175,11 +204,13 @@ export class ClipVisualSearch {
     const query = rawQuery.trim().slice(0, 160);
     if (!query) return [];
 
-    const embeds = this.ensureEmbeds();
+    // Encode query first, then snapshot embeds synchronously so a hot-reload during ONNX
+    // inference cannot mix stale embeds with an updated row count.
     const vec = await this.getQueryVector(query, query.toLowerCase());
+    const { embeds, rows } = this.ensureEmbeds();
     const scored: ClipHit[] = [];
     for (const row of candidateRows) {
-      if (row < 0 || row >= this.rows) continue;
+      if (row < 0 || row >= rows) continue;
       let dot = 0;
       const off = row * DIMS;
       for (let d = 0; d < DIMS; d += 1) dot += vec[d] * embeds[off + d];
@@ -194,16 +225,22 @@ export class ClipVisualSearch {
     const query = rawQuery.trim().slice(0, 160);
     if (!query) return [];
 
+    // Ensure hot-reloaded embeds512.bin invalidates cached row hits and in-flight entries before lookup.
+    this.ensureEmbeds();
+
     const cacheKey = query.toLowerCase();
     const cached = this.cache.get(cacheKey);
     if (cached) return cached.slice(0, limit);
 
     let pending = this.inFlight.get(cacheKey);
     if (!pending) {
-      pending = this.compute(query, cacheKey).finally(() => {
-        this.inFlight.delete(cacheKey);
+      const promise = this.compute(query, cacheKey).finally(() => {
+        if (this.inFlight.get(cacheKey) === promise) {
+          this.inFlight.delete(cacheKey);
+        }
       });
-      this.inFlight.set(cacheKey, pending);
+      pending = promise;
+      this.inFlight.set(cacheKey, promise);
     }
 
     const topHits = await pending;
@@ -216,11 +253,12 @@ export class ClipVisualSearch {
   }
 
   private async compute(query: string, cacheKey: string): Promise<ClipHit[]> {
-    const embeds = this.ensureEmbeds();
+    // Encode query first, then snapshot embeds and write cache synchronously with no await in between.
     const vec = await this.getQueryVector(query, cacheKey);
+    const { embeds, rows } = this.ensureEmbeds();
 
-    const scored: [number, number][] = new Array(this.rows);
-    for (let row = 0; row < this.rows; row += 1) {
+    const scored: [number, number][] = new Array(rows);
+    for (let row = 0; row < rows; row += 1) {
       let dot = 0;
       const off = row * DIMS;
       for (let d = 0; d < DIMS; d += 1) dot += vec[d] * embeds[off + d];

@@ -120,14 +120,21 @@ export async function createApp(options: ServerOptions = {}): Promise<{
   const wallDir = path.join(imagesDir, 'swipe-wall');
 
   const pool = new PaintingPool(swipeDir);
+  const explicitEmbedsPath = process.env.CLIP_EMBEDS_PATH ? path.resolve(ROOT, process.env.CLIP_EMBEDS_PATH) : null;
   const clipSearch = new ClipVisualSearch({
-    embedsPath: path.resolve(ROOT, process.env.CLIP_EMBEDS_PATH ?? path.join(dataDir, 'embeds512.bin')),
+    embedsPath: explicitEmbedsPath ?? path.join(swipeDir, 'embeds512.bin'),
+    fallbackEmbedsPath: explicitEmbedsPath ? undefined : path.join(dataDir, 'embeds512.bin'),
     modelPath: path.resolve(ROOT, process.env.CLIP_MODEL_PATH ?? path.join(dataDir, 'models', 'clip-text.onnx')),
     cacheDir: path.resolve(ROOT, process.env.HF_CACHE_DIR ?? path.join(dataDir, 'hf-cache')),
     getExpectedRows: () => pool.count()
   });
   const db = openDatabase(dbPath);
-  const repo = new BoardsRepo(db, file => pool.has(file));
+  const repo = new BoardsRepo(
+    db,
+    file => pool.has(file),
+    file => pool.resolveFile(file),
+    file => pool.aliasesOf(file)
+  );
   const auth = createAuth({
     db,
     baseURL: siteOrigin,
